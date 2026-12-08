@@ -1,0 +1,17 @@
+// Golem Macro — Niri window rules & optional zero-permission IPC binds
+// Include in ~/.config/niri/config.kdl
+
+window-rule {
+    match app-id=r#"^golem$"#
+    open-floating true
+    default-column-width { fixed 960; }
+    default-window-height { fixed 620; }
+}
+
+// Optional compositor-native binds (work even without direct evdev permissions):
+// binds {
+//     F6  { spawn "golem" "toggle" "mc-xp-farm"; }
+//     F7  { spawn "golem" "toggle" "afk-mine"; }
+//     F8  { spawn "golem" "toggle" "auto-run"; }
+//     F12 { spawn "golem" "stop"; }
+// }

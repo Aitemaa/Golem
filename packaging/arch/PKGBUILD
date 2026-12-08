@@ -1,0 +1,26 @@
+# Maintainer: Ignatius Karel <https://github.com/Aitemaa/Golem>
+pkgname=golem
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Golem Macro — Instant native pure-Rust keyboard & mouse macro runner for Wayland/Niri"
+arch=('x86_64')
+url="https://github.com/Aitemaa/Golem"
+license=('MIT')
+depends=('glibc' 'gcc-libs')
+makedepends=('rust' 'cargo')
+source=()
+
+build() {
+    cd "$startdir/../.."
+    cargo build --release -p golem-app --locked
+}
+
+package() {
+    cd "$startdir/../.."
+    install -Dm755 "target/release/golem" "$pkgdir/usr/bin/golem"
+    install -Dm644 "packaging/linux/golem.desktop" "$pkgdir/usr/share/applications/golem.desktop"
+    install -Dm644 "packaging/linux/99-golem-uinput.rules" "$pkgdir/usr/lib/udev/rules.d/99-golem-uinput.rules"
+    install -Dm644 "assets/icon.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/golem.svg"
+    install -Dm644 "packaging/niri/golem.kdl" "$pkgdir/usr/share/doc/golem/niri-golem.kdl"
+    install -Dm644 "LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

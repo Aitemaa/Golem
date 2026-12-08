@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 320" width="1280" height="320"
+     role="img" aria-label="Golem Macro: Instant native keyboard and mouse macro runner">
+  <defs>
+    <filter id="grain" x="-5%" y="-5%" width="110%" height="110%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.65" numOctaves="3" seed="4" result="noise"/>
+      <feColorMatrix in="noise" type="matrix"
+        values="0.33 0.33 0.33 0 0 0.33 0.33 0.33 0 0 0.33 0.33 0.33 0 0 0 0 0 0 1" result="grey"/>
+      <feComponentTransfer in="grey" result="mask">
+        <feFuncR type="linear" slope="0.883" intercept="0.443"/>
+        <feFuncG type="linear" slope="0.883" intercept="0.443"/>
+        <feFuncB type="linear" slope="0.883" intercept="0.443"/>
+      </feComponentTransfer>
+      <feComposite in="SourceGraphic" in2="mask" operator="arithmetic" k1="1" k2="0" k3="0" k4="0"/>
+    </filter>
+  </defs>
+
+  <!-- Outer card -->
+  <rect width="1280" height="320" rx="24" fill="#141414"/>
+
+  <!-- Icon tile (165x165 visible tile, horizontally centered with GOLEM MACRO lockup) -->
+  <rect x="242.5" y="77.5" width="165" height="165" rx="37.125" fill="#222222"/>
+  <g transform="translate(237.0 72) scale(0.171875)">
+    <rect x="132" y="132" width="760" height="760" rx="148"
+          fill="none" stroke="#4a4a4a" stroke-width="36"/>
+  </g>
+
+  <!-- White strokes with shared suite subtle grain -->
+  <g filter="url(#grain)">
+    <g transform="translate(237.0 72) scale(0.171875)" stroke="#ffffff" stroke-width="72"
+       stroke-linecap="round" stroke-linejoin="round" fill="none">
+      <path d="M 688.9 352.8 A 238 238 0 1 0 750 512 H 640"/>
+    </g>
+
+    <!-- Uppercase geometric GOLEM wordmark (height 100, stroke-width 10) -->
+    <g transform="translate(475.5 84)" stroke="#ffffff" stroke-width="10"
+       stroke-linecap="round" stroke-linejoin="round" fill="none">
+      <!-- G (split crossbar matching icon) -->
+      <path d="M 87.2 16.5 A 50 50 0 1 0 100 50 H 76"/>
+      <!-- O -->
+      <circle cx="186" cy="50" r="50"/>
+      <!-- L -->
+      <polyline points="274,0 274,100 336,100"/>
+      <!-- E -->
+      <polyline points="436,0 372,0 372,100 436,100"/>
+      <line x1="372" y1="50" x2="424" y2="50"/>
+      <!-- M -->
+      <polyline points="472,100 472,0 517,64 562,0 562,100"/>
+    </g>
+  </g>
+
+  <!-- Lighter tracked editorial subtitle: MACRO -->
+  <g transform="translate(475.5 218)" stroke="#8f8e89" stroke-width="3.2"
+     stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <!-- M -->
+    <polyline points="0,22 0,0 10,14 20,0 20,22"/>
+    <!-- A -->
+    <polyline points="46,22 55,0 64,22"/>
+    <line x1="49.5" y1="15" x2="60.5" y2="15"/>
+    <!-- C -->
+    <path d="M 108 4.2 A 11 11 0 1 0 108 17.8"/>
+    <!-- R -->
+    <line x1="134" y1="0" x2="134" y2="22"/>
+    <path d="M 134 0 H 144 A 6 6 0 0 1 144 12 H 134"/>
+    <line x1="143" y1="12" x2="150" y2="22"/>
+    <!-- O -->
+    <circle cx="187" cy="11" r="11"/>
+  </g>
+
+  <!-- Crisp un-grained red trigger focal mark in both icon and wordmark G -->
+  <g transform="translate(237.0 72) scale(0.171875)">
+    <polygon points="452,456 544,512 452,568"
+             fill="#e8262d" stroke="#e8262d" stroke-width="20" stroke-linejoin="round"/>
+  </g>
+  <g transform="translate(475.5 84)">
+    <polygon points="37,38.5 56,50 37,61.5"
+             fill="#e8262d" stroke="#e8262d" stroke-width="4.2" stroke-linejoin="round"/>
+  </g>
+</svg>

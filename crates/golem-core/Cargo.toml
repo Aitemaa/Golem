@@ -1,0 +1,10 @@
+[package]
+name = "golem-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "Zero-dependency core domain model, safety ledger, scheduler, config codec, and K·A·R·E·L·I design tokens for Golem Macro."
+
+[dependencies]

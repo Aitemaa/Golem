@@ -1,0 +1,3 @@
+# Allow members of the `input` group to create virtual input devices via /dev/uinput
+# for Golem Macro without running as root.
+KERNEL=="uinput", SUBSYSTEM=="misc", OPTIONS+="static_node=uinput", GROUP="input", MODE="0660"

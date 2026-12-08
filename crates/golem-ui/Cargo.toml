@@ -1,0 +1,15 @@
+[package]
+name = "golem-ui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "Pure-Rust tiny-skia + Archivo UI renderer and interaction controller for Golem Macro."
+
+[dependencies]
+golem-core = { workspace = true }
+golem-engine = { workspace = true }
+tiny-skia = { workspace = true }
+ab_glyph = { workspace = true }
+png = { workspace = true }

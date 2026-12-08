@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Golem Macro
+GenericName=Keyboard & Mouse Macro Runner
+Comment=Instant native pure-Rust keyboard and mouse macro runner
+Exec=golem
+Icon=golem
+Terminal=false
+Categories=Utility;Game;
+StartupNotify=false
+StartupWMClass=golem
