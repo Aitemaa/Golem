@@ -6,7 +6,7 @@
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20%7C%20Linux%20Wayland-262626?style=flat-square&labelColor=0a0a0a" alt="Platform: Windows 10/11 | Linux Wayland">
   <img src="https://img.shields.io/badge/built%20with-Rust%20%C2%B7%20Win32%20%C2%B7%20Wayland-262626?style=flat-square&labelColor=0a0a0a" alt="Built with Rust · Win32 · Wayland">
   <img src="https://img.shields.io/badge/status-v0.1.0-e8262d?style=flat-square&labelColor=0a0a0a" alt="Status: v0.1.0">
-  <img src="https://img.shields.io/badge/size-1.2%20MiB%20Linux-262626?style=flat-square&labelColor=0a0a0a" alt="Binary size">
+  <img src="https://img.shields.io/badge/size-1.3%20MiB%20Win%20%C2%B7%201.2%20MiB%20Linux-262626?style=flat-square&labelColor=0a0a0a" alt="Binary size">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-262626?style=flat-square&labelColor=0a0a0a" alt="License: MIT"></a>
 </p>
 
@@ -47,13 +47,13 @@ Full requirements: [docs/PRD.md](docs/PRD.md).
 
 ## Footprint
 
-Measured on **CachyOS + Niri** (`WAYLAND_DISPLAY=wayland-1`); Windows column populated from GitHub Actions (`windows-latest`):
+Measured on GitHub Actions (`windows-latest`) and live on **CachyOS + Niri** (`WAYLAND_DISPLAY=wayland-1`):
 
 | Metric | Peripheral suite (est.) | **Golem Macro Win** | **Golem Macro Linux (Niri)** | PRD target |
 | :--- | :--- | :--- | :--- | :--- |
-| **Release binary** | 300–600 MB install | *pending CI* | **1.21 MiB** | ≤ 2.5 MiB |
-| **Private RAM** | 180–350 MB | *pending CI* | **5.93 MB** | ≤ 12 MB |
-| **Cold start → ready** | 1,500–4,000 ms | *pending CI* | **8.6 ms** | ≤ 40 ms |
+| **Release binary** | 300–600 MB install | **1.29 MiB** | **1.21 MiB** | ≤ 2.5 MiB |
+| **Private RAM** | 180–350 MB | **8.82 MB** | **5.93 MB** | ≤ 12 MB |
+| **Cold start → ready** | 1,500–4,000 ms | **5.5 ms** | **8.6 ms** | ≤ 40 ms |
 | **Idle CPU / after close** | 1–3% / background daemons | **0% / 0 processes** | **0% / 0 processes** | 0% / 0 |
 
 ## Shortcuts
