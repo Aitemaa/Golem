@@ -5,7 +5,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20%7C%20Linux%20Wayland-262626?style=flat-square&labelColor=0a0a0a" alt="Platform: Windows 10/11 | Linux Wayland">
   <img src="https://img.shields.io/badge/built%20with-Rust%20%C2%B7%20Win32%20%C2%B7%20Wayland-262626?style=flat-square&labelColor=0a0a0a" alt="Built with Rust · Win32 · Wayland">
-  <img src="https://img.shields.io/badge/status-v0.1.0-e8262d?style=flat-square&labelColor=0a0a0a" alt="Status: v0.1.0">
+  <img src="https://img.shields.io/badge/status-v0.2.0-e8262d?style=flat-square&labelColor=0a0a0a" alt="Status: v0.2.0">
   <img src="https://img.shields.io/badge/size-1.3%20MiB%20Win%20%C2%B7%201.2%20MiB%20Linux-262626?style=flat-square&labelColor=0a0a0a" alt="Binary size">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-262626?style=flat-square&labelColor=0a0a0a" alt="License: MIT"></a>
 </p>
@@ -91,7 +91,7 @@ Requires Rust 1.88+ (edition 2024).
 
 ### Windows
 
-Download `golem-0.1.0-windows-x64-setup.exe` from Releases (per-user install into `%LOCALAPPDATA%\Programs\Golem Macro` with no admin prompt, Start menu entry, clean uninstaller that preserves `%APPDATA%\golem`), or grab the standalone portable `golem.exe`.
+Download `golem-0.2.0-windows-x64-setup.exe` from Releases (per-user install into `%LOCALAPPDATA%\Programs\Golem Macro` with no admin prompt, Start menu entry, clean uninstaller that preserves `%APPDATA%\golem`), or grab the standalone portable `golem.exe`.
 
 To build from source:
 

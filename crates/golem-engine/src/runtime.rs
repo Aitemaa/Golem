@@ -46,6 +46,7 @@ struct RunningTask {
     started_at: Instant,
     hits: u64,
     paused_by_focus: bool,
+    held: Vec<InputCode>,
     rng: JitterRng,
 }
 
@@ -191,6 +192,7 @@ impl MacroEngine {
             started_at: now,
             hits: 0,
             paused_by_focus: false,
+            held: Vec::new(),
             rng: JitterRng::new(seed),
         };
         let wake = {
@@ -211,13 +213,19 @@ impl MacroEngine {
             let Ok(mut g) = self.inner.lock() else {
                 return;
             };
-            let removed = g.tasks.remove(macro_id).is_some();
-            // If no tasks remain, release every held input immediately.
-            let released = if removed && g.tasks.is_empty() {
-                g.ledger.release_all()
-            } else {
-                Vec::new()
-            };
+            let removed = g.tasks.remove(macro_id);
+            let mut released = Vec::new();
+            if let Some(task) = removed {
+                for code in task.held {
+                    let still_held = g.tasks.values().any(|t| t.held.contains(&code));
+                    if !still_held && g.ledger.mark_up(code) {
+                        released.push(code);
+                    }
+                }
+                if g.tasks.is_empty() {
+                    released.extend(g.ledger.release_all());
+                }
+            }
             (released, g.wake_ui.clone())
         };
         for code in released {
@@ -615,6 +623,7 @@ fn scheduler_loop(
                     task.paused_by_focus = true;
                     ui_dirty = true;
                     // Safety: release any held inputs while paused by focus guard.
+                    task.held.clear();
                     for code in inner_ref.ledger.release_all() {
                         emit_queue.push(ExecOp::Up(code));
                     }
@@ -664,11 +673,15 @@ fn scheduler_loop(
 
                 match op {
                     ExecOp::Down(code) => {
+                        if !task.held.contains(&code) {
+                            task.held.push(code);
+                        }
                         if inner_ref.ledger.mark_down(code) {
                             emit_queue.push(ExecOp::Down(code));
                         }
                     }
                     ExecOp::Up(code) => {
+                        task.held.retain(|c| *c != code);
                         if inner_ref.ledger.mark_up(code) {
                             emit_queue.push(ExecOp::Up(code));
                         }
@@ -858,5 +871,61 @@ mod tests {
                 }
             ]
         );
+    }
+
+    #[test]
+    fn stopping_hold_sequence_releases_lmb_even_while_another_macro_runs() {
+        let mock = Arc::new(MockInjector::default());
+        let engine = MacroEngine::new(
+            AppConfig::starter(),
+            mock.clone(),
+            Arc::new(NullFocusObserver),
+            None,
+        );
+        let hold_w = MacroDef {
+            id: "hold-w".into(),
+            name: "Auto-Run".into(),
+            enabled: true,
+            trigger: None,
+            trigger_mode: TriggerMode::Toggle,
+            kind: MacroKind::ToggleHold {
+                input: InputCode::W,
+            },
+        };
+        let hold_lmb_loop = MacroDef {
+            id: "hold-lmb-loop".into(),
+            name: "Hold LMB 1s / Wait 1s".into(),
+            enabled: true,
+            trigger: None,
+            trigger_mode: TriggerMode::Toggle,
+            kind: MacroKind::Sequence {
+                steps: vec![
+                    Step::Tap {
+                        input: InputCode::Lmb,
+                        hold_ms: 1000,
+                    },
+                    Step::Wait {
+                        ms: 1000,
+                        jitter_ms: 0,
+                    },
+                ],
+                repeat_count: 0,
+            },
+        };
+
+        engine.start_macro(&hold_w, "");
+        engine.start_macro(&hold_lmb_loop, "");
+        thread::sleep(Duration::from_millis(40));
+
+        // Stop only the LMB sequence mid-hold while Auto-Run (W) stays active.
+        engine.stop_macro("hold-lmb-loop");
+        assert!(engine.is_running("hold-w"));
+
+        let ops = mock.snapshot();
+        assert!(ops.contains(&RecordedOp::Down(InputCode::Lmb)));
+        assert!(ops.contains(&RecordedOp::Up(InputCode::Lmb)));
+        assert!(!ops.contains(&RecordedOp::Up(InputCode::W)));
+
+        engine.panic_stop();
     }
 }

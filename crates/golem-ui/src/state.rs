@@ -15,6 +15,7 @@ use crate::canvas::Rect;
 pub enum CaptureKind {
     TriggerKey,
     ActionInput,
+    SeqStepInput(usize),
     PanicKey,
 }
 
@@ -36,10 +37,16 @@ pub enum HitId {
     QuickInput(InputCode),
     IntervalDelta(i32),
     IntervalPreset(u32),
+    HoldDelta(i32),
+    HoldPreset(u32),
     JitterPreset(u32),
     RecordToggle,
+    SetSeqRepeat(u32),
     AddSeqTap,
+    AddSeqHold,
     AddSeqWait,
+    CaptureSeqStepInput(usize),
+    SeqStepDurationDelta(usize, i32),
     RemoveSeqStep(usize),
     DeleteSelectedMacro,
     TestPad,
@@ -280,6 +287,20 @@ impl UiState {
                     self.config_dirty = true;
                 }
             }
+            CaptureKind::SeqStepInput(idx) => {
+                if let Some(m) = self.selected_macro_mut()
+                    && let MacroKind::Sequence { steps, .. } = &mut m.kind
+                    && let Some(step) = steps.get_mut(idx)
+                {
+                    match step {
+                        Step::Tap { input, .. } | Step::Down(input) | Step::Up(input) => {
+                            *input = code;
+                            self.config_dirty = true;
+                        }
+                        _ => {}
+                    }
+                }
+            }
             CaptureKind::PanicKey => {
                 self.config.panic_key = code;
                 self.config_dirty = true;
@@ -463,19 +484,75 @@ impl UiState {
             }
             HitId::IntervalDelta(delta) => {
                 if let Some(m) = self.selected_macro_mut()
-                    && let MacroKind::Repeat { interval_ms, .. } = &mut m.kind
+                    && let MacroKind::Repeat {
+                        interval_ms,
+                        hold_ms,
+                        ..
+                    } = &mut m.kind
                 {
                     let next = (i64::from(*interval_ms) + i64::from(delta)).clamp(15, 600_000);
                     *interval_ms = next as u32;
+                    if *hold_ms >= *interval_ms {
+                        *hold_ms = interval_ms.saturating_sub(10).max(5);
+                    }
                     self.config_dirty = true;
                     engine.set_config(self.config.clone());
                 }
             }
             HitId::IntervalPreset(ms) => {
                 if let Some(m) = self.selected_macro_mut()
-                    && let MacroKind::Repeat { interval_ms, .. } = &mut m.kind
+                    && let MacroKind::Repeat {
+                        interval_ms,
+                        hold_ms,
+                        ..
+                    } = &mut m.kind
                 {
                     *interval_ms = ms;
+                    if *hold_ms >= *interval_ms {
+                        *hold_ms = interval_ms.saturating_sub(10).max(5);
+                    }
+                    self.config_dirty = true;
+                    engine.set_config(self.config.clone());
+                }
+            }
+            HitId::HoldDelta(delta) => {
+                if let Some(m) = self.selected_macro_mut()
+                    && let MacroKind::Repeat {
+                        interval_ms,
+                        hold_ms,
+                        ..
+                    } = &mut m.kind
+                {
+                    let old_hold = *hold_ms;
+                    let old_rest = interval_ms.saturating_sub(old_hold).max(250);
+                    let next = if delta > 0 && old_hold < 100 {
+                        100
+                    } else if delta < 0 && old_hold <= 100 {
+                        25
+                    } else {
+                        (i64::from(old_hold) + i64::from(delta)).clamp(10, 599_000) as u32
+                    };
+                    *hold_ms = next;
+                    if *interval_ms <= *hold_ms {
+                        *interval_ms = hold_ms.saturating_add(old_rest).min(600_000);
+                    }
+                    self.config_dirty = true;
+                    engine.set_config(self.config.clone());
+                }
+            }
+            HitId::HoldPreset(ms) => {
+                if let Some(m) = self.selected_macro_mut()
+                    && let MacroKind::Repeat {
+                        interval_ms,
+                        hold_ms,
+                        ..
+                    } = &mut m.kind
+                {
+                    let old_rest = interval_ms.saturating_sub(*hold_ms).max(250);
+                    *hold_ms = ms.clamp(10, 599_000);
+                    if *interval_ms <= *hold_ms {
+                        *interval_ms = hold_ms.saturating_add(old_rest).min(600_000);
+                    }
                     self.config_dirty = true;
                     engine.set_config(self.config.clone());
                 }
@@ -496,15 +573,28 @@ impl UiState {
                     if !recorded.is_empty()
                         && let Some(m) = self.selected_macro_mut()
                     {
+                        let repeat_count = match m.kind {
+                            MacroKind::Sequence { repeat_count, .. } => repeat_count,
+                            _ => 1,
+                        };
                         m.kind = MacroKind::Sequence {
                             steps: recorded,
-                            repeat_count: 1,
+                            repeat_count,
                         };
                         self.config_dirty = true;
                         engine.set_config(self.config.clone());
                     }
                 } else {
                     engine.start_recording();
+                }
+            }
+            HitId::SetSeqRepeat(count) => {
+                if let Some(m) = self.selected_macro_mut()
+                    && let MacroKind::Sequence { repeat_count, .. } = &mut m.kind
+                {
+                    *repeat_count = count;
+                    self.config_dirty = true;
+                    engine.set_config(self.config.clone());
                 }
             }
             HitId::AddSeqTap => {
@@ -519,16 +609,64 @@ impl UiState {
                     engine.set_config(self.config.clone());
                 }
             }
+            HitId::AddSeqHold => {
+                if let Some(m) = self.selected_macro_mut()
+                    && let MacroKind::Sequence { steps, .. } = &mut m.kind
+                {
+                    steps.push(Step::Tap {
+                        input: InputCode::Lmb,
+                        hold_ms: 1000,
+                    });
+                    self.config_dirty = true;
+                    engine.set_config(self.config.clone());
+                }
+            }
             HitId::AddSeqWait => {
                 if let Some(m) = self.selected_macro_mut()
                     && let MacroKind::Sequence { steps, .. } = &mut m.kind
                 {
                     steps.push(Step::Wait {
-                        ms: 250,
+                        ms: 1000,
                         jitter_ms: 0,
                     });
                     self.config_dirty = true;
                     engine.set_config(self.config.clone());
+                }
+            }
+            HitId::CaptureSeqStepInput(idx) => {
+                let slot = engine.arm_capture();
+                self.capture = Some((CaptureKind::SeqStepInput(idx), slot));
+            }
+            HitId::SeqStepDurationDelta(idx, delta) => {
+                if let Some(m) = self.selected_macro_mut()
+                    && let MacroKind::Sequence { steps, .. } = &mut m.kind
+                    && let Some(step) = steps.get_mut(idx)
+                {
+                    match step {
+                        Step::Tap { hold_ms, .. } => {
+                            *hold_ms = if delta > 0 && *hold_ms < 250 {
+                                250
+                            } else if delta < 0 && *hold_ms <= 250 {
+                                25
+                            } else {
+                                (i64::from(*hold_ms) + i64::from(delta)).clamp(25, 600_000) as u32
+                            };
+                            self.config_dirty = true;
+                            engine.set_config(self.config.clone());
+                        }
+                        Step::Wait { ms, .. } => {
+                            *ms = if delta > 0 && *ms < 250 {
+                                250
+                            } else if delta < 0 && *ms <= 250 {
+                                50
+                            } else {
+                                (i64::from(*ms) + i64::from(delta)).clamp(50, 600_000) as u32
+                            };
+                            self.config_dirty = true;
+                            engine.set_config(self.config.clone());
+                        }
+                        _ => {}
+                    }
                 }
             }
             HitId::RemoveSeqStep(idx) => {
@@ -560,5 +698,105 @@ impl UiState {
                 self.test_pad.reset();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use golem_engine::{MockInjector, NullFocusObserver};
+
+    fn test_engine(cfg: &AppConfig) -> MacroEngine {
+        MacroEngine::new(
+            cfg.clone(),
+            Arc::new(MockInjector::default()),
+            Arc::new(NullFocusObserver),
+            None,
+        )
+    }
+
+    #[test]
+    fn sequence_builder_creates_hold_1s_wait_1s_loop() {
+        let cfg = AppConfig::starter();
+        let engine = test_engine(&cfg);
+        let mut ui = UiState::new(cfg, ThemeMode::Dark);
+        ui.selected_macro = 0;
+
+        ui.dispatch_hit(HitId::SetArchetype(2), &engine);
+        ui.dispatch_hit(HitId::RemoveSeqStep(1), &engine);
+        ui.dispatch_hit(HitId::RemoveSeqStep(0), &engine);
+        ui.dispatch_hit(HitId::SetSeqRepeat(0), &engine);
+        ui.dispatch_hit(HitId::AddSeqHold, &engine);
+        ui.dispatch_hit(HitId::AddSeqWait, &engine);
+
+        let m = ui.selected_macro_ref().expect("selected macro");
+        assert_eq!(
+            m.kind,
+            MacroKind::Sequence {
+                steps: vec![
+                    Step::Tap {
+                        input: InputCode::Lmb,
+                        hold_ms: 1000,
+                    },
+                    Step::Wait {
+                        ms: 1000,
+                        jitter_ms: 0,
+                    },
+                ],
+                repeat_count: 0,
+            }
+        );
+
+        // Adjusting step duration +250 / -250 works cleanly.
+        ui.dispatch_hit(HitId::SeqStepDurationDelta(0, 250), &engine);
+        ui.dispatch_hit(HitId::SeqStepDurationDelta(1, -250), &engine);
+        let m = ui.selected_macro_ref().expect("selected macro");
+        assert_eq!(
+            m.kind,
+            MacroKind::Sequence {
+                steps: vec![
+                    Step::Tap {
+                        input: InputCode::Lmb,
+                        hold_ms: 1250,
+                    },
+                    Step::Wait {
+                        ms: 750,
+                        jitter_ms: 0,
+                    },
+                ],
+                repeat_count: 0,
+            }
+        );
+    }
+
+    #[test]
+    fn repeat_hold_preset_expands_interval_to_preserve_wait() {
+        let cfg = AppConfig::starter();
+        let engine = test_engine(&cfg);
+        let mut ui = UiState::new(cfg, ThemeMode::Dark);
+        ui.selected_macro = 0; // XP Farm Clicker: interval 625ms, hold 25ms -> rest 600ms
+
+        ui.dispatch_hit(HitId::HoldPreset(1000), &engine);
+        let m = ui.selected_macro_ref().expect("selected macro");
+        assert!(matches!(
+            m.kind,
+            MacroKind::Repeat {
+                interval_ms: 1600,
+                hold_ms: 1000,
+                ..
+            }
+        ));
+
+        // Setting interval to 2000 keeps hold at 1000 -> hold 1s, wait 1s.
+        ui.dispatch_hit(HitId::IntervalPreset(2000), &engine);
+        let m = ui.selected_macro_ref().expect("selected macro");
+        assert!(matches!(
+            m.kind,
+            MacroKind::Repeat {
+                interval_ms: 2000,
+                hold_ms: 1000,
+                ..
+            }
+        ));
     }
 }

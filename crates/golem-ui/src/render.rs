@@ -6,7 +6,7 @@ use std::path::Path;
 
 use golem_core::model::format_duration_ms;
 use golem_core::theme::{RADIUS_FIELD, RADIUS_PAD, RADIUS_PANEL, RADIUS_SEGMENT};
-use golem_core::{InputCode, MacroKind, Palette, TriggerMode};
+use golem_core::{InputCode, MacroKind, Palette, Step, TriggerMode};
 use golem_engine::RuntimeSnapshot;
 use tiny_skia::Pixmap;
 
@@ -812,13 +812,14 @@ fn draw_inspector(
         MacroKind::Repeat {
             input,
             interval_ms,
+            hold_ms,
             jitter_ms,
             ..
         } => {
             c.draw_text("ACTION INPUT", x, y, 10.0, Weight::SemiBold, pal.faint);
-            y += 18.0;
+            y += 15.0;
 
-            let inp_btn = Rect::new(x, y, w, 36.0);
+            let inp_btn = Rect::new(x, y, w, 32.0);
             let cap_inp = matches!(ui.capture, Some((CaptureKind::ActionInput, _)));
             c.fill_rounded_rect(inp_btn, RADIUS_FIELD, pal.surface);
             c.stroke_rounded_rect(
@@ -834,7 +835,7 @@ fn draw_inspector(
                     input.label()
                 },
                 inp_btn.x + 12.0,
-                inp_btn.y + 10.5,
+                inp_btn.y + 8.5,
                 13.0,
                 Weight::SemiBold,
                 if cap_inp { pal.red_text } else { pal.text },
@@ -843,7 +844,7 @@ fn draw_inspector(
                 c.draw_text(
                     "Capture",
                     inp_btn.right() - 56.0,
-                    inp_btn.y + 11.5,
+                    inp_btn.y + 9.5,
                     11.0,
                     Weight::Regular,
                     pal.muted,
@@ -854,7 +855,7 @@ fn draw_inspector(
                 id: HitId::CaptureActionInput,
             });
 
-            y += 42.0;
+            y += 37.0;
             // Quick input chips
             let quick_inputs = [
                 InputCode::Lmb,
@@ -864,7 +865,7 @@ fn draw_inspector(
             ];
             let cw = (w - 18.0) / 4.0;
             for (i, code) in quick_inputs.iter().enumerate() {
-                let r = Rect::new(x + (cw + 6.0) * i as f32, y, cw, 26.0);
+                let r = Rect::new(x + (cw + 6.0) * i as f32, y, cw, 24.0);
                 let sel = *input == *code;
                 c.fill_rounded_rect(r, 7.0, if sel { pal.lit } else { pal.surface });
                 c.draw_text_centered(
@@ -880,14 +881,20 @@ fn draw_inspector(
                 });
             }
 
-            y += 42.0;
-            c.draw_text("INTERVAL (MS / S)", x, y, 10.0, Weight::SemiBold, pal.faint);
-            y += 18.0;
+            y += 34.0;
+            c.draw_text("INTERVAL (CYCLE)", x, y, 10.0, Weight::SemiBold, pal.faint);
+            if *hold_ms > 50 {
+                let rest = interval_ms.saturating_sub(*hold_ms).max(1);
+                let wait_lbl = format!("WAIT {}", format_duration_ms(rest));
+                let lw = c.fonts.measure(&wait_lbl, 10.0, Weight::Medium);
+                c.draw_text(&wait_lbl, x + w - lw, y, 10.0, Weight::Medium, pal.muted);
+            }
+            y += 15.0;
 
-            // Stepper row: [-50]  [  625 ms  ]  [+50]
-            let minus_r = Rect::new(x, y, 48.0, 34.0);
-            let plus_r = Rect::new(x + w - 48.0, y, 48.0, 34.0);
-            let val_r = Rect::new(minus_r.right() + 8.0, y, w - 112.0, 34.0);
+            // Stepper row: [-25]  [  625 ms  ]  [+25]
+            let minus_r = Rect::new(x, y, 48.0, 30.0);
+            let plus_r = Rect::new(x + w - 48.0, y, 48.0, 30.0);
+            let val_r = Rect::new(minus_r.right() + 8.0, y, w - 112.0, 30.0);
             draw_small_btn(
                 c,
                 minus_r,
@@ -907,7 +914,7 @@ fn draw_inspector(
             c.draw_text_centered(
                 &format_duration_ms(*interval_ms),
                 val_r,
-                14.0,
+                13.5,
                 Weight::SemiBold,
                 pal.text,
             );
@@ -921,18 +928,18 @@ fn draw_inspector(
                 id: HitId::IntervalDelta(25),
             });
 
-            y += 42.0;
-            // Preset cadence chips (including 625 ms Minecraft sword sweep!)
+            y += 35.0;
+            // Preset cadence chips (including 625 ms Minecraft sword sweep & 2 s hold-wait cycle)
             let presets = [
                 (50u32, "50ms"),
-                (100, "100ms"),
                 (625, "625ms"),
                 (1000, "1s"),
+                (2000, "2s"),
                 (5000, "5s"),
             ];
             let pw = (w - 24.0) / 5.0;
             for (i, (ms, lbl)) in presets.iter().enumerate() {
-                let r = Rect::new(x + (pw + 6.0) * i as f32, y, pw, 26.0);
+                let r = Rect::new(x + (pw + 6.0) * i as f32, y, pw, 24.0);
                 let sel = *interval_ms == *ms;
                 c.fill_rounded_rect(r, 7.0, if sel { pal.lit } else { pal.surface });
                 c.draw_text_centered(
@@ -948,13 +955,77 @@ fn draw_inspector(
                 });
             }
 
-            y += 42.0;
+            y += 34.0;
+            c.draw_text("HOLD DURATION", x, y, 10.0, Weight::SemiBold, pal.faint);
+            y += 15.0;
+
+            let h_minus = Rect::new(x, y, 48.0, 30.0);
+            let h_plus = Rect::new(x + w - 48.0, y, 48.0, 30.0);
+            let h_val = Rect::new(h_minus.right() + 8.0, y, w - 112.0, 30.0);
+            draw_small_btn(
+                c,
+                h_minus,
+                "-100",
+                ui.hovered == Some(HitId::HoldDelta(-100)),
+                pal,
+            );
+            draw_small_btn(
+                c,
+                h_plus,
+                "+100",
+                ui.hovered == Some(HitId::HoldDelta(100)),
+                pal,
+            );
+            c.fill_rounded_rect(h_val, RADIUS_FIELD, pal.bg);
+            c.stroke_rounded_rect(h_val, RADIUS_FIELD, 1.0, pal.line_strong);
+            c.draw_text_centered(
+                &format_duration_ms(*hold_ms),
+                h_val,
+                13.5,
+                Weight::SemiBold,
+                pal.text,
+            );
+            ui.hits.push(HitRegion {
+                rect: h_minus,
+                id: HitId::HoldDelta(-100),
+            });
+            ui.hits.push(HitRegion {
+                rect: h_plus,
+                id: HitId::HoldDelta(100),
+            });
+
+            y += 35.0;
+            let hold_presets = [
+                (25u32, "Tap"),
+                (250, "250ms"),
+                (500, "500ms"),
+                (1000, "1s"),
+                (2000, "2s"),
+            ];
+            for (i, (ms, lbl)) in hold_presets.iter().enumerate() {
+                let r = Rect::new(x + (pw + 6.0) * i as f32, y, pw, 24.0);
+                let sel = *hold_ms == *ms;
+                c.fill_rounded_rect(r, 7.0, if sel { pal.lit } else { pal.surface });
+                c.draw_text_centered(
+                    lbl,
+                    r,
+                    10.5,
+                    Weight::SemiBold,
+                    if sel { pal.on_lit } else { pal.muted },
+                );
+                ui.hits.push(HitRegion {
+                    rect: r,
+                    id: HitId::HoldPreset(*ms),
+                });
+            }
+
+            y += 34.0;
             c.draw_text("HUMANIZE JITTER", x, y, 10.0, Weight::SemiBold, pal.faint);
-            y += 18.0;
+            y += 15.0;
             let jitters = [(0u32, "Exact"), (15, "±15ms"), (25, "±25ms"), (50, "±50ms")];
             let jw = (w - 18.0) / 4.0;
             for (i, (j, lbl)) in jitters.iter().enumerate() {
-                let r = Rect::new(x + (jw + 6.0) * i as f32, y, jw, 26.0);
+                let r = Rect::new(x + (jw + 6.0) * i as f32, y, jw, 24.0);
                 let sel = *jitter_ms == *j;
                 c.fill_rounded_rect(r, 7.0, if sel { pal.surface_2 } else { pal.surface });
                 c.stroke_rounded_rect(r, 7.0, 1.0, if sel { pal.line_strong } else { pal.line });
@@ -1065,11 +1136,56 @@ fn draw_inspector(
                 pal.muted,
             );
         }
-        MacroKind::Sequence { steps, .. } => {
-            c.draw_text("SEQUENCE STEPS", x, y, 10.0, Weight::SemiBold, pal.faint);
-            y += 18.0;
+        MacroKind::Sequence {
+            steps,
+            repeat_count,
+        } => {
+            c.draw_text(
+                "SEQUENCE STEPS",
+                x,
+                y + 3.0,
+                10.0,
+                Weight::SemiBold,
+                pal.faint,
+            );
 
-            let rec_btn = Rect::new(x, y, w, 34.0);
+            // Inline Once | Loop segmented toggle
+            let loop_box = Rect::new(x + w - 98.0, y - 3.0, 98.0, 22.0);
+            c.fill_rounded_rect(loop_box, 7.0, pal.surface);
+            c.stroke_rounded_rect(loop_box, 7.0, 1.0, pal.line);
+            let is_loop = *repeat_count == 0;
+            let once_r = Rect::new(loop_box.x + 2.0, loop_box.y + 2.0, 46.0, 18.0);
+            let loop_r = Rect::new(once_r.right() + 2.0, loop_box.y + 2.0, 46.0, 18.0);
+            if !is_loop {
+                c.fill_rounded_rect(once_r, 5.0, pal.lit);
+            } else {
+                c.fill_rounded_rect(loop_r, 5.0, pal.lit);
+            }
+            c.draw_text_centered(
+                "Once",
+                once_r,
+                10.5,
+                Weight::SemiBold,
+                if !is_loop { pal.on_lit } else { pal.muted },
+            );
+            c.draw_text_centered(
+                "Loop",
+                loop_r,
+                10.5,
+                Weight::SemiBold,
+                if is_loop { pal.on_lit } else { pal.muted },
+            );
+            ui.hits.push(HitRegion {
+                rect: once_r,
+                id: HitId::SetSeqRepeat(1),
+            });
+            ui.hits.push(HitRegion {
+                rect: loop_r,
+                id: HitId::SetSeqRepeat(0),
+            });
+
+            y += 24.0;
+            let rec_btn = Rect::new(x, y, w, 32.0);
             c.fill_rounded_rect(
                 rec_btn,
                 RADIUS_FIELD,
@@ -1106,7 +1222,7 @@ fn draw_inspector(
                     "Record Live Sequence"
                 },
                 rec_btn.x + 30.0,
-                rec_btn.y + 10.0,
+                rec_btn.y + 9.0,
                 12.5,
                 Weight::SemiBold,
                 if runtime.recording {
@@ -1120,9 +1236,11 @@ fn draw_inspector(
                 id: HitId::RecordToggle,
             });
 
-            y += 42.0;
-            let add_tap = Rect::new(x, y, (w - 8.0) * 0.5, 26.0);
-            let add_wait = Rect::new(add_tap.right() + 8.0, y, (w - 8.0) * 0.5, 26.0);
+            y += 38.0;
+            let bw = (w - 12.0) / 3.0;
+            let add_tap = Rect::new(x, y, bw, 26.0);
+            let add_hold = Rect::new(add_tap.right() + 6.0, y, bw, 26.0);
+            let add_wait = Rect::new(add_hold.right() + 6.0, y, bw, 26.0);
             draw_small_btn(
                 c,
                 add_tap,
@@ -1132,8 +1250,15 @@ fn draw_inspector(
             );
             draw_small_btn(
                 c,
+                add_hold,
+                "+ Hold LMB",
+                ui.hovered == Some(HitId::AddSeqHold),
+                pal,
+            );
+            draw_small_btn(
+                c,
                 add_wait,
-                "+ Wait 250ms",
+                "+ Wait 1s",
                 ui.hovered == Some(HitId::AddSeqWait),
                 pal,
             );
@@ -1142,34 +1267,111 @@ fn draw_inspector(
                 id: HitId::AddSeqTap,
             });
             ui.hits.push(HitRegion {
+                rect: add_hold,
+                id: HitId::AddSeqHold,
+            });
+            ui.hits.push(HitRegion {
                 rect: add_wait,
                 id: HitId::AddSeqWait,
             });
 
             y += 34.0;
-            let max_y = area.bottom() - 72.0;
+            let max_y = area.bottom() - 68.0;
+            let mut shown = 0usize;
             for (i, step) in steps.iter().enumerate() {
                 if y + 28.0 > max_y {
                     break;
                 }
+                shown += 1;
                 let row = Rect::new(x, y, w, 26.0);
+                let capturing_step =
+                    matches!(ui.capture, Some((CaptureKind::SeqStepInput(ci), _)) if ci == i);
+                let has_duration = matches!(step, Step::Tap { .. } | Step::Wait { .. });
+                let has_input = matches!(step, Step::Tap { .. } | Step::Down(_) | Step::Up(_));
+
                 c.fill_rounded_rect(row, 7.0, pal.bg);
-                c.stroke_rounded_rect(row, 7.0, 1.0, pal.line);
-                c.draw_text(
-                    &format!("{}. {}", i + 1, step.summary()),
-                    row.x + 10.0,
+                c.stroke_rounded_rect(
+                    row,
+                    7.0,
+                    if capturing_step { 1.4 } else { 1.0 },
+                    if capturing_step { pal.red } else { pal.line },
+                );
+
+                let right_controls_w = if has_duration { 76.0 } else { 28.0 };
+                let label_w = (row.w - right_controls_w - 10.0).max(60.0);
+                let label = if capturing_step {
+                    format!("{}. Press key or button...", i + 1)
+                } else {
+                    format!("{}. {}", i + 1, step.summary())
+                };
+                c.draw_text_clipped(
+                    &label,
+                    row.x + 8.0,
                     row.y + 6.5,
+                    label_w,
                     11.5,
                     Weight::Medium,
-                    pal.text,
+                    if capturing_step {
+                        pal.red_text
+                    } else {
+                        pal.text
+                    },
                 );
+
+                if has_input {
+                    ui.hits.push(HitRegion {
+                        rect: Rect::new(row.x, row.y, row.w - right_controls_w, row.h),
+                        id: HitId::CaptureSeqStepInput(i),
+                    });
+                }
+
+                if has_duration {
+                    let minus = Rect::new(row.right() - 72.0, row.y + 3.0, 20.0, 20.0);
+                    let plus = Rect::new(row.right() - 48.0, row.y + 3.0, 20.0, 20.0);
+                    let m_hov = ui.hovered == Some(HitId::SeqStepDurationDelta(i, -250));
+                    let p_hov = ui.hovered == Some(HitId::SeqStepDurationDelta(i, 250));
+                    c.fill_rounded_rect(
+                        minus,
+                        5.0,
+                        if m_hov { pal.surface_2 } else { pal.surface },
+                    );
+                    c.fill_rounded_rect(plus, 5.0, if p_hov { pal.surface_2 } else { pal.surface });
+                    c.draw_text_centered("−", minus, 12.0, Weight::SemiBold, pal.text);
+                    c.draw_text_centered("+", plus, 12.0, Weight::SemiBold, pal.text);
+                    ui.hits.push(HitRegion {
+                        rect: minus,
+                        id: HitId::SeqStepDurationDelta(i, -250),
+                    });
+                    ui.hits.push(HitRegion {
+                        rect: plus,
+                        id: HitId::SeqStepDurationDelta(i, 250),
+                    });
+                }
+
                 let del = Rect::new(row.right() - 24.0, row.y + 3.0, 20.0, 20.0);
-                c.draw_text_centered("×", del, 13.0, Weight::SemiBold, pal.muted);
+                let d_hov = ui.hovered == Some(HitId::RemoveSeqStep(i));
+                c.draw_text_centered(
+                    "×",
+                    del,
+                    13.0,
+                    Weight::SemiBold,
+                    if d_hov { pal.red_text } else { pal.muted },
+                );
                 ui.hits.push(HitRegion {
                     rect: del,
                     id: HitId::RemoveSeqStep(i),
                 });
                 y += 30.0;
+            }
+            if steps.len() > shown && y + 14.0 <= area.bottom() - 56.0 {
+                c.draw_text(
+                    &format!("+ {} more steps", steps.len() - shown),
+                    x + 6.0,
+                    y,
+                    10.5,
+                    Weight::Regular,
+                    pal.muted,
+                );
             }
         }
     }

@@ -1,6 +1,6 @@
 # Maintainer: Ignatius Karel <https://github.com/Aitemaa/Golem>
 pkgname=golem
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
 pkgdesc="Golem Macro — Instant native pure-Rust keyboard & mouse macro runner for Wayland/Niri"
 arch=('x86_64')

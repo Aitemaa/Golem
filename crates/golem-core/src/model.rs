@@ -76,7 +76,7 @@ impl Step {
                 if hold_ms <= 30 {
                     format!("Tap {}", input.label())
                 } else {
-                    format!("Hold {} ({} ms)", input.label(), hold_ms)
+                    format!("Hold {} ({})", input.label(), format_duration_ms(hold_ms))
                 }
             }
             Self::Down(input) => format!("Press {}", input.label()),
@@ -135,10 +135,30 @@ impl MacroKind {
             Self::Repeat {
                 input,
                 interval_ms,
+                hold_ms,
                 jitter_ms,
                 ..
             } => {
-                if *jitter_ms > 0 {
+                if *hold_ms > 50 {
+                    let hold = (*hold_ms).clamp(5, (*interval_ms).saturating_sub(1).max(5));
+                    let rest = interval_ms.saturating_sub(hold).max(1);
+                    if *jitter_ms > 0 {
+                        format!(
+                            "{} · hold {} · wait {} (±{} ms)",
+                            input.label(),
+                            format_duration_ms(hold),
+                            format_duration_ms(rest),
+                            jitter_ms
+                        )
+                    } else {
+                        format!(
+                            "{} · hold {} · wait {}",
+                            input.label(),
+                            format_duration_ms(hold),
+                            format_duration_ms(rest)
+                        )
+                    }
+                } else if *jitter_ms > 0 {
                     format!(
                         "{} · every {} (±{} ms)",
                         input.label(),
@@ -444,5 +464,33 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn step_and_repeat_summaries_format_hold_durations_cleanly() {
+        assert_eq!(
+            Step::Tap {
+                input: InputCode::Lmb,
+                hold_ms: 25
+            }
+            .summary(),
+            "Tap LMB"
+        );
+        assert_eq!(
+            Step::Tap {
+                input: InputCode::Lmb,
+                hold_ms: 1000
+            }
+            .summary(),
+            "Hold LMB (1 s)"
+        );
+        let held_repeat = MacroKind::Repeat {
+            input: InputCode::Lmb,
+            interval_ms: 2000,
+            hold_ms: 1000,
+            jitter_ms: 0,
+            repeat_count: 0,
+        };
+        assert_eq!(held_repeat.summary(), "LMB · hold 1 s · wait 1 s");
     }
 }
