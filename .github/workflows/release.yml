@@ -9,8 +9,6 @@ jobs:
   windows:
     runs-on: windows-latest
     timeout-minutes: 30
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v7
       - name: Check tag matches workspace version
@@ -50,18 +48,7 @@ jobs:
         run: |
           cd target/release
           sha256sum golem-*-windows-x64-setup.exe golem.exe golem-*-windows-x64.zip > SHA256SUMS-windows.txt
-      - if: github.ref_type == 'tag'
-        uses: softprops/action-gh-release@v3
-        with:
-          files: |
-            target/release/golem-*-windows-x64-setup.exe
-            target/release/golem.exe
-            target/release/golem-*-windows-x64.zip
-            target/release/SHA256SUMS-windows.txt
-          draft: true
-          generate_release_notes: true
-      - if: github.ref_type != 'tag'
-        uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7
         with:
           name: golem-windows-x64
           path: |
@@ -73,8 +60,6 @@ jobs:
   linux:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v7
       - name: Check tag matches workspace version
@@ -98,18 +83,32 @@ jobs:
           cp target/release/golem packaging/linux/golem.desktop packaging/linux/install.sh packaging/linux/99-golem-uinput.rules assets/icon.svg LICENSE "$stage/"
           tar -C target/release -czf "${stage}.tar.gz" "golem-${ver}-linux-x64"
           (cd target/release && sha256sum "golem-${ver}-linux-x64.tar.gz" > SHA256SUMS-linux.txt)
-      - if: github.ref_type == 'tag'
-        uses: softprops/action-gh-release@v3
-        with:
-          files: |
-            target/release/golem-*-linux-x64.tar.gz
-            target/release/SHA256SUMS-linux.txt
-          draft: true
-          generate_release_notes: true
-      - if: github.ref_type != 'tag'
-        uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7
         with:
           name: golem-linux-x64
           path: |
             target/release/golem-*-linux-x64.tar.gz
             target/release/SHA256SUMS-linux.txt
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Combine checksums
+        run: |
+          cat dist/SHA256SUMS-windows.txt dist/SHA256SUMS-linux.txt > dist/SHA256SUMS.txt
+          rm -f dist/SHA256SUMS-windows.txt dist/SHA256SUMS-linux.txt
+          ls -lh dist/
+      - uses: softprops/action-gh-release@v3
+        with:
+          name: Golem Macro ${{ github.ref_name }}
+          files: dist/*
+          draft: false
+          generate_release_notes: true
