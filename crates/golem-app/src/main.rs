@@ -136,6 +136,7 @@ fn handle_screenshot(args: &[String]) -> ExitCode {
         recording: false,
         recorded_step_count: 0,
         last_focused_window: Some("Minecraft* 1.21.4".into()),
+        focus_guard_available: true,
         diagnostics: BackendDiagnostics {
             injector_name: "Linux /dev/uinput".into(),
             injector_ready: true,

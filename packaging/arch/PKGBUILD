@@ -1,6 +1,6 @@
 # Maintainer: Ignatius Karel <https://github.com/Aitemaa/Golem>
 pkgname=golem
-pkgver=0.2.0
+pkgver=0.3.0
 pkgrel=1
 pkgdesc="Golem Macro — Instant native pure-Rust keyboard & mouse macro runner for Wayland/Niri"
 arch=('x86_64')
@@ -23,4 +23,5 @@ package() {
     install -Dm644 "assets/icon.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/golem.svg"
     install -Dm644 "packaging/niri/golem.kdl" "$pkgdir/usr/share/doc/golem/niri-golem.kdl"
     install -Dm644 "LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+    install -Dm644 "THIRD-PARTY-LICENSES.txt" "$pkgdir/usr/share/licenses/$pkgname/THIRD-PARTY-LICENSES.txt"
 }

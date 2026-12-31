@@ -13,7 +13,9 @@ use golem_core::{InputCode, Palette, ThemeMode};
 use golem_engine::PlatformSession;
 use golem_ui::{DEFAULT_HEIGHT, DEFAULT_WIDTH, Fonts, UiState, render_ui};
 use tiny_skia::Pixmap;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{
+    ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, RECT, WPARAM,
+};
 use windows::Win32::Graphics::Dwm::{
     DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE,
     DwmSetWindowAttribute,
@@ -23,20 +25,40 @@ use windows::Win32::Graphics::Gdi::{
     PAINTSTRUCT, SetDIBitsToDevice,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CREATESTRUCTW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DispatchMessageW, GWLP_USERDATA,
-    GetClientRect, GetMessageW, GetWindowLongPtrW, IDC_ARROW, LoadCursorW, LoadIconW, MSG,
-    PostMessageW, PostQuitMessage, RegisterClassW, SW_SHOW, SetWindowLongPtrW, ShowWindow,
-    TranslateMessage, WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND,
-    WM_KEYDOWN, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_NCCREATE, WM_PAINT,
-    WM_RBUTTONDOWN, WM_SETTINGCHANGE, WM_SIZE, WM_XBUTTONDOWN, WNDCLASSW, WS_OVERLAPPEDWINDOW,
+    CREATESTRUCTW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowW,
+    GWLP_USERDATA, GetClientRect, GetMessageW, GetWindowLongPtrW, IDC_ARROW, LoadCursorW,
+    LoadIconW, MSG, PostMessageW, PostQuitMessage, RegisterClassW, SW_RESTORE, SW_SHOW,
+    SetForegroundWindow, SetWindowLongPtrW, ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WM_APP,
+    WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MBUTTONDOWN,
+    WM_MOUSEMOVE, WM_NCCREATE, WM_PAINT, WM_RBUTTONDOWN, WM_SETTINGCHANGE, WM_SIZE, WM_XBUTTONDOWN,
+    WNDCLASSW, WS_OVERLAPPEDWINDOW,
 };
 use windows::core::{PCWSTR, w};
 
 use crate::theme_os::detect_system_theme;
 
 const WM_GOLEM_WAKE: u32 = WM_APP + 1;
+const WINDOW_CLASS: PCWSTR = w!("GolemMacroWindow");
+
+/// Returns `false` and focuses the existing window if Golem Macro is already open.
+fn claim_single_instance() -> bool {
+    // SAFETY: Plain Win32 calls with static strings. The mutex handle is kept open on purpose, so
+    // Windows releases it when the process exits.
+    unsafe {
+        let mutex = CreateMutexW(None, false, w!("Local\\GolemMacroSingleInstance"));
+        if mutex.is_err() || GetLastError() != ERROR_ALREADY_EXISTS {
+            return true;
+        }
+        if let Ok(hwnd) = FindWindowW(WINDOW_CLASS, None) {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+            let _ = SetForegroundWindow(hwnd);
+        }
+        false
+    }
+}
 
 struct WinAppState {
     hwnd: HWND,
@@ -182,6 +204,10 @@ impl WinAppState {
 }
 
 pub fn run(theme: ThemeMode) -> Result<(), String> {
+    if !claim_single_instance() {
+        return Ok(());
+    }
+
     let config_path = default_config_path();
     let config = config_path
         .as_deref()
@@ -190,7 +216,6 @@ pub fn run(theme: ThemeMode) -> Result<(), String> {
     // SAFETY: Standard Win32 class registration, window creation, and message loop.
     unsafe {
         let hinstance = GetModuleHandleW(None).map_err(|e| format!("GetModuleHandleW: {e}"))?;
-        let class_name = w!("GolemMacroWindow");
         let wc = WNDCLASSW {
             lpfnWndProc: Some(wnd_proc),
             hInstance: hinstance.into(),
@@ -200,7 +225,7 @@ pub fn run(theme: ThemeMode) -> Result<(), String> {
                 PCWSTR(std::ptr::without_provenance::<u16>(1)),
             )
             .unwrap_or_default(),
-            lpszClassName: class_name,
+            lpszClassName: WINDOW_CLASS,
             ..Default::default()
         };
         RegisterClassW(&wc);
@@ -234,7 +259,7 @@ pub fn run(theme: ThemeMode) -> Result<(), String> {
         let state_ptr = (&mut *state) as *mut WinAppState;
         let hwnd = CreateWindowExW(
             WINDOW_EX_STYLE(0),
-            class_name,
+            WINDOW_CLASS,
             w!("Golem Macro"),
             WS_OVERLAPPEDWINDOW,
             CW_USEDEFAULT,
@@ -358,7 +383,10 @@ unsafe extern "system" fn wnd_proc(
             LRESULT(0)
         }
         WM_KEYDOWN => {
-            if let Some(code) = InputCode::from_win_vk(wparam.0 as u16) {
+            let is_repeat = lparam.0 & (1 << 30) != 0;
+            if let Some(code) = InputCode::from_win_vk(wparam.0 as u16)
+                && (!is_repeat || matches!(code, InputCode::Up | InputCode::Down))
+            {
                 if code == InputCode::Escape
                     && !state.ui.show_shortcuts
                     && state.ui.capture.is_none()

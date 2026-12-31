@@ -1,6 +1,6 @@
 ; Golem Macro Windows Installer (Inno Setup 6)
 ; Build from repo root:
-;   ISCC.exe /DAppVersion=0.2.0 /DSourceDir=<abs>\target\release /DOutputDir=<abs>\target\release packaging\windows\golem.iss
+;   ISCC.exe /DAppVersion=0.3.0 /DSourceDir=<abs>\target\release /DOutputDir=<abs>\target\release packaging\windows\golem.iss
 ;
 ; Installs per user by default (no admin prompt) into %LOCALAPPDATA%\Programs\Golem Macro.
 ; User data in %APPDATA%\golem is never touched by the installer or uninstaller.
@@ -54,6 +54,7 @@ Name: "startup"; Description: "Start Golem Macro when I sign in"; GroupDescripti
 [Files]
 Source: "{#SourceDir}\golem.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
+Source: "..\..\THIRD-PARTY-LICENSES.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\Golem Macro"; Filename: "{app}\golem.exe"; Comment: "Instant native keyboard & mouse macro runner"

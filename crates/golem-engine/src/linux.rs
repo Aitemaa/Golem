@@ -4,9 +4,11 @@
 //! - Niri `$NIRI_SOCKET` focused-window observer (for Window Focus Guard)
 //! - `$XDG_RUNTIME_DIR/golem.sock` Unix domain socket IPC for `golem toggle/start/stop/list/quit`
 
+use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::fd::{AsFd, AsRawFd, OwnedFd};
+use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -16,6 +18,7 @@ use std::time::Duration;
 
 use golem_core::InputCode;
 use rustix::event::{PollFd, PollFlags, poll};
+use rustix::fs::{OFlags, inotify};
 use rustix::io::Errno;
 
 use crate::backend::{BackendDiagnostics, FocusObserver, GlobalInputEvent, InputInjector};
@@ -253,8 +256,104 @@ impl InputInjector for UinputInjector {
     }
 }
 
+struct EvdevDevice {
+    node: OsString,
+    file: File,
+    pressed: Vec<InputCode>,
+}
+
+impl EvdevDevice {
+    /// Reads pending events. Returns `false` once the device is gone.
+    fn drain(&mut self, on_event: &dyn Fn(GlobalInputEvent)) -> bool {
+        const STEP: usize = std::mem::size_of::<InputEvent>();
+        let mut buf = [0u8; STEP * 16];
+        let n = match self.file.read(&mut buf) {
+            Ok(0) => return false,
+            Ok(n) => n,
+            Err(err) => {
+                return matches!(
+                    err.kind(),
+                    io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock
+                );
+            }
+        };
+        for chunk in buf[..n].as_chunks::<STEP>().0 {
+            // SAFETY: `chunk` is exactly `size_of::<InputEvent>()` bytes of plain old data, and
+            // `read_unaligned` handles arbitrary byte alignment.
+            let ev = unsafe { std::ptr::read_unaligned(chunk.as_ptr().cast::<InputEvent>()) };
+            // value: 1 = press, 0 = release, 2 = kernel auto-repeat (ignored)
+            if ev.type_ == EV_KEY
+                && (ev.value == 0 || ev.value == 1)
+                && let Some(code) = InputCode::from_evdev(ev.code)
+            {
+                let pressed = ev.value == 1;
+                self.pressed.retain(|c| *c != code);
+                if pressed {
+                    self.pressed.push(code);
+                }
+                on_event(GlobalInputEvent { code, pressed });
+            }
+        }
+        true
+    }
+
+    /// The kernel drops pending releases when a device disappears, so report them here.
+    fn release_pressed(self, on_event: &dyn Fn(GlobalInputEvent)) {
+        for code in self.pressed {
+            on_event(GlobalInputEvent {
+                code,
+                pressed: false,
+            });
+        }
+    }
+}
+
+/// Opens every readable input device that is not in `devices` yet.
+fn open_new_devices(devices: &mut Vec<EvdevDevice>) {
+    let Ok(entries) = fs::read_dir("/dev/input") else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let node = entry.file_name();
+        let Some(name) = node.to_str().filter(|n| n.starts_with("event")) else {
+            continue;
+        };
+        if devices.iter().any(|d| d.node == node) {
+            continue;
+        }
+        // Skip our own virtual device, or injected macros would trigger themselves.
+        match fs::read_to_string(format!("/sys/class/input/{name}/device/name")) {
+            Ok(dev_name) if dev_name.trim() != VIRTUAL_DEVICE_NAME => {}
+            _ => continue,
+        }
+        if let Ok(file) = OpenOptions::new()
+            .read(true)
+            .custom_flags(OFlags::NONBLOCK.bits() as i32)
+            .open(entry.path())
+        {
+            devices.push(EvdevDevice {
+                node,
+                file,
+                pressed: Vec::new(),
+            });
+        }
+    }
+}
+
+/// Watches `/dev/input` for new device nodes and for udev granting access to them.
+fn watch_input_dir() -> Option<OwnedFd> {
+    let fd = inotify::init(inotify::CreateFlags::NONBLOCK | inotify::CreateFlags::CLOEXEC).ok()?;
+    inotify::add_watch(
+        &fd,
+        "/dev/input",
+        inotify::WatchFlags::CREATE | inotify::WatchFlags::ATTRIB,
+    )
+    .ok()?;
+    Some(fd)
+}
+
 /// Pure-Rust `/dev/input/event*` listener for global hotkeys & Hold triggers on Wayland/Niri.
-/// Skips our own virtual `uinput` device so injected macros never trigger themselves.
+/// Follows devices as they are plugged in and removed.
 pub struct EvdevListenerHandle {
     stop: Arc<AtomicBool>,
     wake_tx: OwnedFd,
@@ -266,30 +365,10 @@ impl EvdevListenerHandle {
         hotkeys_ready: Arc<AtomicBool>,
         on_event: Arc<dyn Fn(GlobalInputEvent) + Send + Sync>,
     ) -> Option<Self> {
-        let mut files = Vec::new();
-        let Ok(entries) = fs::read_dir("/dev/input") else {
-            return None;
-        };
-        for entry in entries.flatten() {
-            let name = entry.file_name();
-            let Some(name_str) = name.to_str() else {
-                continue;
-            };
-            if !name_str.starts_with("event") {
-                continue;
-            }
-            // Skip our own virtual uinput device to prevent feedback loops.
-            let sys_name_path = format!("/sys/class/input/{name_str}/device/name");
-            if let Ok(dev_name) = fs::read_to_string(sys_name_path)
-                && dev_name.trim() == VIRTUAL_DEVICE_NAME
-            {
-                continue;
-            }
-            if let Ok(f) = OpenOptions::new().read(true).open(entry.path()) {
-                files.push(f);
-            }
-        }
-        if files.is_empty() {
+        let watch = watch_input_dir();
+        let mut devices = Vec::new();
+        open_new_devices(&mut devices);
+        if devices.is_empty() {
             return None;
         }
 
@@ -301,12 +380,14 @@ impl EvdevListenerHandle {
         let thread = thread::Builder::new()
             .name("golem-evdev".into())
             .spawn(move || {
-                let mut buf = [0u8; std::mem::size_of::<InputEvent>() * 16];
                 while !stop_bg.load(Ordering::Relaxed) {
-                    let mut pfds = Vec::with_capacity(files.len() + 1);
+                    let mut pfds = Vec::with_capacity(devices.len() + 2);
                     pfds.push(PollFd::new(&wake_rx, PollFlags::IN));
-                    for f in &files {
-                        pfds.push(PollFd::new(f, PollFlags::IN));
+                    for d in &devices {
+                        pfds.push(PollFd::new(&d.file, PollFlags::IN));
+                    }
+                    if let Some(fd) = &watch {
+                        pfds.push(PollFd::new(fd, PollFlags::IN));
                     }
                     match poll(&mut pfds, None) {
                         Ok(_) => {}
@@ -316,36 +397,33 @@ impl EvdevListenerHandle {
                     if stop_bg.load(Ordering::Relaxed) || !pfds[0].revents().is_empty() {
                         break;
                     }
-                    let ready: Vec<usize> = pfds
-                        .iter()
-                        .enumerate()
-                        .skip(1)
-                        .filter_map(|(idx, pfd)| {
-                            pfd.revents().contains(PollFlags::IN).then_some(idx - 1)
-                        })
-                        .collect();
+                    let revents: Vec<PollFlags> =
+                        pfds[1..].iter().map(|pfd| pfd.revents()).collect();
                     drop(pfds);
-                    for file_idx in ready {
-                        if let Ok(n) = files[file_idx].read(&mut buf) {
-                            let step = std::mem::size_of::<InputEvent>();
-                            for chunk in buf[..n].chunks_exact(step) {
-                                // SAFETY: `chunk` has exact size `size_of::<InputEvent>()`,
-                                // and `read_unaligned` handles arbitrary byte alignment.
-                                let ev = unsafe {
-                                    std::ptr::read_unaligned(chunk.as_ptr().cast::<InputEvent>())
-                                };
-                                // value: 1 = press, 0 = release, 2 = kernel auto-repeat (ignored)
-                                if ev.type_ == EV_KEY
-                                    && (ev.value == 0 || ev.value == 1)
-                                    && let Some(code) = InputCode::from_evdev(ev.code)
-                                {
-                                    on_event(GlobalInputEvent {
-                                        code,
-                                        pressed: ev.value == 1,
-                                    });
-                                }
-                            }
+
+                    let mut rescan = false;
+                    if let Some(fd) = &watch
+                        && !revents[devices.len()].is_empty()
+                    {
+                        let mut skip = [0u8; 4096];
+                        while matches!(rustix::io::read(fd, &mut skip), Ok(n) if n > 0) {}
+                        rescan = true;
+                    }
+                    for idx in (0..devices.len()).rev() {
+                        let flags = revents[idx];
+                        if flags.is_empty() {
+                            continue;
                         }
+                        let gone = flags
+                            .intersects(PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL)
+                            || !devices[idx].drain(on_event.as_ref());
+                        if gone {
+                            devices.swap_remove(idx).release_pressed(on_event.as_ref());
+                            rescan = true;
+                        }
+                    }
+                    if rescan {
+                        open_new_devices(&mut devices);
                     }
                 }
             })
@@ -383,6 +461,10 @@ impl NiriFocusObserver {
 }
 
 impl FocusObserver for NiriFocusObserver {
+    fn is_available(&self) -> bool {
+        self.socket_path.is_some()
+    }
+
     fn focused_window(&self) -> Option<String> {
         let path = self.socket_path.as_ref()?;
         let mut stream = UnixStream::connect(path).ok()?;
@@ -451,6 +533,11 @@ pub fn send_ipc_command(cmd: &str) -> io::Result<String> {
     Ok(resp)
 }
 
+/// Whether another Golem Macro window already answers on the IPC socket.
+pub fn instance_running() -> bool {
+    UnixStream::connect(ipc_socket_path()).is_ok()
+}
+
 pub struct IpcServerHandle {
     stop: Arc<AtomicBool>,
     path: PathBuf,
@@ -460,6 +547,9 @@ pub struct IpcServerHandle {
 impl IpcServerHandle {
     pub fn start(handler: Arc<dyn Fn(&str) -> String + Send + Sync>) -> Option<Self> {
         let path = ipc_socket_path();
+        if instance_running() {
+            return None;
+        }
         let _ = fs::remove_file(&path);
         let listener = UnixListener::bind(&path).ok()?;
         let _ = listener.set_nonblocking(true);
@@ -528,6 +618,32 @@ mod tests {
         assert_eq!(
             extract_json_string(sample, "app_id").as_deref(),
             Some("Minecraft* 1.21.4")
+        );
+    }
+
+    #[test]
+    fn unplugged_device_is_dropped_and_releases_its_keys() {
+        let (rx, tx) = rustix::pipe::pipe().expect("pipe");
+        let mut device = EvdevDevice {
+            node: "event0".into(),
+            file: File::from(rx),
+            pressed: Vec::new(),
+        };
+        let mut bytes = vec![0u8; 16];
+        bytes.extend_from_slice(&EV_KEY.to_ne_bytes());
+        bytes.extend_from_slice(&InputCode::W.to_evdev().to_ne_bytes());
+        bytes.extend_from_slice(&1i32.to_ne_bytes());
+        rustix::io::write(&tx, &bytes).expect("write event");
+
+        let seen = Mutex::new(Vec::new());
+        let on_event = |ev: GlobalInputEvent| seen.lock().unwrap().push((ev.code, ev.pressed));
+        assert!(device.drain(&on_event));
+        drop(tx);
+        assert!(!device.drain(&on_event));
+        device.release_pressed(&on_event);
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![(InputCode::W, true), (InputCode::W, false)]
         );
     }
 }

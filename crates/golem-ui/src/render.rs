@@ -195,6 +195,7 @@ fn draw_rail(
         .map(|p| p.window_filter.as_str())
         .unwrap_or("");
     let guard_on = !filter_text.is_empty();
+    let guard_works = runtime.focus_guard_available;
     let fg_hov = ui.hovered == Some(HitId::ToggleFocusGuard);
     c.fill_rounded_rect(
         focus_rect,
@@ -220,10 +221,10 @@ fn draw_rail(
         if guard_on { pal.text } else { pal.muted },
     );
     c.draw_text(
-        if guard_on {
-            "Pauses on Alt-Tab · Click to toggle"
-        } else {
-            "Active everywhere · Click to scope"
+        match (guard_on, guard_works) {
+            (true, true) => "Pauses on Alt-Tab · Click to toggle",
+            (true, false) => "Not supported here · Runs anywhere",
+            (false, _) => "Active everywhere · Click to scope",
         },
         focus_rect.x + 12.0,
         focus_rect.y + 44.0,
@@ -420,7 +421,7 @@ fn draw_main_pane(
         c.stroke_rounded_rect(banner, RADIUS_SEGMENT, 1.0, pal.red);
         c.fill_circle(banner.x + 16.0, banner.y + banner.h * 0.5, 4.5, pal.red);
         let txt = format!(
-            "RECORDING · {} raw events captured · Press F12 or Stop Recording",
+            "RECORDING · {} events · Don't type passwords · F12 stops",
             runtime.recorded_step_count
         );
         c.draw_text_clipped(

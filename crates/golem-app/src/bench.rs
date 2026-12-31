@@ -19,6 +19,7 @@ pub fn run_bench_startup() {
         recording: false,
         recorded_step_count: 0,
         last_focused_window: None,
+        focus_guard_available: true,
         diagnostics: BackendDiagnostics {
             injector_name: "Bench".into(),
             injector_ready: true,
