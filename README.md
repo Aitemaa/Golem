@@ -85,7 +85,7 @@ golem toggle mc-xp-farm                        # toggle macro by id or name
 golem start mc-xp-farm                         # start macro
 golem stop [id-or-name]                        # stop one macro, or Panic Stop all
 golem list                                     # list profiles & macros
-golem quit                                     # release all keys & exit
+golem quit                                     # release all keys & exit (also works on Windows)
 ```
 
 On Linux, override auto-detected GTK theme with `GOLEM_THEME=dark` or `GOLEM_THEME=light`.

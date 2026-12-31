@@ -67,3 +67,27 @@ Root: HKA; Subkey: "Software\Microsoft\Windows\CurrentVersion\App Paths\golem.ex
 
 [Run]
 Filename: "{app}\golem.exe"; Description: "Launch Golem Macro"; Flags: nowait postinstall skipifsilent
+
+[Code]
+// `golem quit` returns once the running instance has exited.
+procedure QuitRunningGolem();
+var
+  ExePath: String;
+  ResultCode: Integer;
+begin
+  ExePath := ExpandConstant('{app}\golem.exe');
+  if FileExists(ExePath) then
+    Exec(ExePath, 'quit', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  QuitRunningGolem();
+  Result := '';
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then
+    QuitRunningGolem();
+end;

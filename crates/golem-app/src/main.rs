@@ -188,9 +188,19 @@ fn handle_ipc_cli(args: &[String]) -> ExitCode {
     }
     #[cfg(not(target_os = "linux"))]
     {
+        #[cfg(target_os = "windows")]
+        if args.first().is_some_and(|cmd| cmd == "quit") {
+            return match win32_win::quit_running_instance() {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(err) => {
+                    eprintln!("golem: {err}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
         let _ = args;
         eprintln!(
-            "golem: CLI IPC subcommands require a running Linux session (use global hotkeys on Windows)"
+            "golem: only `golem quit` works on Windows; the other commands need Linux (use global hotkeys on Windows)"
         );
         ExitCode::FAILURE
     }

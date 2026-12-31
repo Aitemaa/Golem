@@ -14,7 +14,8 @@ use golem_engine::PlatformSession;
 use golem_ui::{DEFAULT_HEIGHT, DEFAULT_WIDTH, Fonts, UiState, render_ui};
 use tiny_skia::Pixmap;
 use windows::Win32::Foundation::{
-    ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, RECT, WPARAM,
+    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, RECT, WAIT_OBJECT_0,
+    WPARAM,
 };
 use windows::Win32::Graphics::Dwm::{
     DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE,
@@ -25,16 +26,18 @@ use windows::Win32::Graphics::Gdi::{
     PAINTSTRUCT, SetDIBitsToDevice,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::System::Threading::{
+    CreateMutexW, OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowW,
-    GWLP_USERDATA, GetClientRect, GetMessageW, GetWindowLongPtrW, IDC_ARROW, LoadCursorW,
-    LoadIconW, MSG, PostMessageW, PostQuitMessage, RegisterClassW, SW_RESTORE, SW_SHOW,
-    SetForegroundWindow, SetWindowLongPtrW, ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WM_APP,
-    WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MBUTTONDOWN,
-    WM_MOUSEMOVE, WM_NCCREATE, WM_PAINT, WM_RBUTTONDOWN, WM_SETTINGCHANGE, WM_SIZE, WM_XBUTTONDOWN,
-    WNDCLASSW, WS_OVERLAPPEDWINDOW,
+    GWLP_USERDATA, GetClientRect, GetMessageW, GetWindowLongPtrW, GetWindowThreadProcessId,
+    IDC_ARROW, LoadCursorW, LoadIconW, MSG, PostMessageW, PostQuitMessage, RegisterClassW,
+    SW_RESTORE, SW_SHOW, SetForegroundWindow, SetWindowLongPtrW, ShowWindow, TranslateMessage,
+    WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN,
+    WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_NCCREATE, WM_PAINT, WM_RBUTTONDOWN,
+    WM_SETTINGCHANGE, WM_SIZE, WM_XBUTTONDOWN, WNDCLASSW, WS_OVERLAPPEDWINDOW,
 };
 use windows::core::{PCWSTR, w};
 
@@ -42,6 +45,7 @@ use crate::theme_os::detect_system_theme;
 
 const WM_GOLEM_WAKE: u32 = WM_APP + 1;
 const WINDOW_CLASS: PCWSTR = w!("GolemMacroWindow");
+const QUIT_TIMEOUT_MS: u32 = 5000;
 
 /// Returns `false` and focuses the existing window if Golem Macro is already open.
 fn claim_single_instance() -> bool {
@@ -57,6 +61,30 @@ fn claim_single_instance() -> bool {
             let _ = SetForegroundWindow(hwnd);
         }
         false
+    }
+}
+
+/// Closes the running instance and waits for its process to exit.
+pub fn quit_running_instance() -> Result<(), String> {
+    // SAFETY: Plain Win32 calls with static strings and live locals. The process handle is opened
+    // before the close request and closed exactly once.
+    unsafe {
+        let hwnd = FindWindowW(WINDOW_CLASS, None)
+            .map_err(|_| "could not reach running instance (not running)".to_string())?;
+        let mut pid = 0;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        let process = OpenProcess(PROCESS_SYNCHRONIZE, false, pid)
+            .map_err(|err| format!("could not open the running instance ({err})"))?;
+        let posted = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+        let exited =
+            posted.is_ok() && WaitForSingleObject(process, QUIT_TIMEOUT_MS) == WAIT_OBJECT_0;
+        let _ = CloseHandle(process);
+        posted.map_err(|err| format!("could not ask the running instance to quit ({err})"))?;
+        if exited {
+            Ok(())
+        } else {
+            Err("the running instance did not quit in time".into())
+        }
     }
 }
 
