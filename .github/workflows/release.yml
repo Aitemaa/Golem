@@ -31,6 +31,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item target/release/golem.exe $stage/
           Copy-Item LICENSE, THIRD-PARTY-LICENSES.txt $stage/
+          Copy-Item THIRD-PARTY-LICENSES.txt target/release/
           Compress-Archive -Path "$stage/*" -DestinationPath "$stage.zip" -Force
       - name: Build Inno Setup installer
         shell: pwsh
@@ -56,7 +57,7 @@ jobs:
             target/release/golem.exe
             target/release/golem-*-windows-x64.zip
             target/release/SHA256SUMS-windows.txt
-            THIRD-PARTY-LICENSES.txt
+            target/release/THIRD-PARTY-LICENSES.txt
 
   linux:
     # A newer runner raises the minimum glibc of the binary.
