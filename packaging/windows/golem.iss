@@ -1,6 +1,6 @@
 ; Golem Macro Windows Installer (Inno Setup 6)
 ; Build from repo root:
-;   ISCC.exe /DAppVersion=0.3.0 /DSourceDir=<abs>\target\release /DOutputDir=<abs>\target\release packaging\windows\golem.iss
+;   ISCC.exe /DAppVersion=0.3.1 /DSourceDir=<abs>\target\release /DOutputDir=<abs>\target\release packaging\windows\golem.iss
 ;
 ; Installs per user by default (no admin prompt) into %LOCALAPPDATA%\Programs\Golem Macro.
 ; User data in %APPDATA%\golem is never touched by the installer or uninstaller.

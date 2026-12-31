@@ -107,7 +107,7 @@ dependencies = [
 
 [[package]]
 name = "golem-app"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "embed-manifest",
  "golem-core",
@@ -123,11 +123,11 @@ dependencies = [
 
 [[package]]
 name = "golem-core"
-version = "0.3.0"
+version = "0.3.1"
 
 [[package]]
 name = "golem-engine"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "golem-core",
  "rustix",
@@ -136,7 +136,7 @@ dependencies = [
 
 [[package]]
 name = "golem-ui"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "ab_glyph",
  "golem-core",
