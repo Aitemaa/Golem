@@ -1,6 +1,6 @@
 ; Golem Macro Windows Installer (Inno Setup 6)
 ; Build from repo root:
-;   ISCC.exe /DAppVersion=0.3.0 /DSourceDir=<abs>\target\release /DOutputDir=<abs>\target\release packaging\windows\golem.iss
+;   ISCC.exe /DAppVersion=0.3.1 /DSourceDir=<abs>\target\release /DOutputDir=<abs>\target\release packaging\windows\golem.iss
 ;
 ; Installs per user by default (no admin prompt) into %LOCALAPPDATA%\Programs\Golem Macro.
 ; User data in %APPDATA%\golem is never touched by the installer or uninstaller.
@@ -67,3 +67,27 @@ Root: HKA; Subkey: "Software\Microsoft\Windows\CurrentVersion\App Paths\golem.ex
 
 [Run]
 Filename: "{app}\golem.exe"; Description: "Launch Golem Macro"; Flags: nowait postinstall skipifsilent
+
+[Code]
+// `golem quit` returns once the running instance has exited.
+procedure QuitRunningGolem();
+var
+  ExePath: String;
+  ResultCode: Integer;
+begin
+  ExePath := ExpandConstant('{app}\golem.exe');
+  if FileExists(ExePath) then
+    Exec(ExePath, 'quit', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  QuitRunningGolem();
+  Result := '';
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then
+    QuitRunningGolem();
+end;

@@ -5,7 +5,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20%7C%20Linux%20Wayland-262626?style=flat-square&labelColor=0a0a0a" alt="Platform: Windows 10/11 | Linux Wayland">
   <img src="https://img.shields.io/badge/built%20with-Rust%20%C2%B7%20Win32%20%C2%B7%20Wayland-262626?style=flat-square&labelColor=0a0a0a" alt="Built with Rust · Win32 · Wayland">
-  <img src="https://img.shields.io/badge/status-v0.3.0-e8262d?style=flat-square&labelColor=0a0a0a" alt="Status: v0.3.0">
+  <img src="https://img.shields.io/badge/status-v0.3.1-e8262d?style=flat-square&labelColor=0a0a0a" alt="Status: v0.3.1">
   <img src="https://img.shields.io/badge/size-1.3%20MiB%20Win%20%C2%B7%201.2%20MiB%20Linux-262626?style=flat-square&labelColor=0a0a0a" alt="Binary size">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-262626?style=flat-square&labelColor=0a0a0a" alt="License: MIT"></a>
 </p>
@@ -85,7 +85,7 @@ golem toggle mc-xp-farm                        # toggle macro by id or name
 golem start mc-xp-farm                         # start macro
 golem stop [id-or-name]                        # stop one macro, or Panic Stop all
 golem list                                     # list profiles & macros
-golem quit                                     # release all keys & exit
+golem quit                                     # release all keys & exit (also works on Windows)
 ```
 
 On Linux, override auto-detected GTK theme with `GOLEM_THEME=dark` or `GOLEM_THEME=light`.
@@ -96,7 +96,7 @@ Requires Rust 1.88+ (edition 2024).
 
 ### Windows
 
-Download `golem-0.3.0-windows-x64-setup.exe` from Releases (per-user install into `%LOCALAPPDATA%\Programs\Golem Macro` with no admin prompt, Start menu entry, clean uninstaller that preserves `%APPDATA%\golem`), or grab the standalone portable `golem.exe`.
+Download `golem-0.3.1-windows-x64-setup.exe` from Releases (per-user install into `%LOCALAPPDATA%\Programs\Golem Macro` with no admin prompt, Start menu entry, clean uninstaller that preserves `%APPDATA%\golem`), or grab the standalone portable `golem.exe`.
 
 To build from source:
 
@@ -107,7 +107,7 @@ cargo test --workspace
 
 ### Linux (Wayland / CachyOS + Niri)
 
-Download `golem-0.3.0-linux-x64.tar.gz` from Releases (needs glibc 2.36 or newer, such as Debian 12 or Ubuntu 24.04), unpack it, and run:
+Download `golem-0.3.1-linux-x64.tar.gz` from Releases (needs glibc 2.36 or newer, such as Debian 12 or Ubuntu 24.04), unpack it, and run:
 
 ```bash
 ./packaging/linux/install.sh            # ~/.local/bin/golem, menu entry, icon
