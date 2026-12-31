@@ -30,7 +30,8 @@ jobs:
           $stage = "target/release/golem-${{ steps.version.outputs.version }}-windows-x64"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item target/release/golem.exe $stage/
-          Copy-Item LICENSE $stage/
+          Copy-Item LICENSE, THIRD-PARTY-LICENSES.txt $stage/
+          Copy-Item THIRD-PARTY-LICENSES.txt target/release/
           Compress-Archive -Path "$stage/*" -DestinationPath "$stage.zip" -Force
       - name: Build Inno Setup installer
         shell: pwsh
@@ -56,9 +57,11 @@ jobs:
             target/release/golem.exe
             target/release/golem-*-windows-x64.zip
             target/release/SHA256SUMS-windows.txt
+            target/release/THIRD-PARTY-LICENSES.txt
 
   linux:
-    runs-on: ubuntu-latest
+    # A newer runner raises the minimum glibc of the binary.
+    runs-on: ubuntu-22.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -79,8 +82,11 @@ jobs:
         run: |
           ver="${{ steps.version.outputs.version }}"
           stage="target/release/golem-${ver}-linux-x64"
-          mkdir -p "$stage"
-          cp target/release/golem packaging/linux/golem.desktop packaging/linux/install.sh packaging/linux/99-golem-uinput.rules assets/icon.svg LICENSE "$stage/"
+          mkdir -p "$stage/packaging/linux" "$stage/packaging/niri" "$stage/assets"
+          cp target/release/golem LICENSE THIRD-PARTY-LICENSES.txt "$stage/"
+          cp packaging/linux/golem.desktop packaging/linux/install.sh packaging/linux/99-golem-uinput.rules "$stage/packaging/linux/"
+          cp packaging/niri/golem.kdl "$stage/packaging/niri/"
+          cp assets/icon.svg "$stage/assets/"
           tar -C target/release -czf "${stage}.tar.gz" "golem-${ver}-linux-x64"
           (cd target/release && sha256sum "golem-${ver}-linux-x64.tar.gz" > SHA256SUMS-linux.txt)
       - uses: actions/upload-artifact@v7

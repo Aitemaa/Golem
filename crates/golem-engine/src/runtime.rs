@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -14,6 +14,9 @@ use golem_core::{
 };
 
 use crate::backend::{BackendDiagnostics, FocusObserver, GlobalInputEvent, InputInjector};
+
+/// Longest gap between two presses of a held key that still counts as OS auto-repeat.
+const KEY_REPEAT_GAP: Duration = Duration::from_millis(1200);
 
 #[derive(Debug, Clone)]
 pub struct ActiveMacroSnapshot {
@@ -30,6 +33,8 @@ pub struct RuntimeSnapshot {
     pub recording: bool,
     pub recorded_step_count: usize,
     pub last_focused_window: Option<String>,
+    /// `false` when the desktop can't report the focused window, so window filters are ignored.
+    pub focus_guard_available: bool,
     pub diagnostics: BackendDiagnostics,
 }
 
@@ -63,6 +68,7 @@ struct EngineInner {
     recorder: RecordingState,
     capture_target: Option<Arc<Mutex<Option<InputCode>>>>,
     last_focused_window: Option<String>,
+    pressed_keys: Vec<(InputCode, Instant)>,
     shutdown: bool,
     wake_ui: Option<Arc<dyn Fn() + Send + Sync>>,
 }
@@ -71,8 +77,53 @@ pub struct MacroEngine {
     inner: Arc<Mutex<EngineInner>>,
     cv: Arc<Condvar>,
     injector: Arc<dyn InputInjector>,
+    emit_gate: Arc<Mutex<()>>,
+    focus_guard_available: bool,
     worker: Option<JoinHandle<()>>,
     quit_requested: Arc<AtomicBool>,
+}
+
+impl EngineInner {
+    /// Tracks physical key state and returns `true` when `ev` is an OS auto-repeat of a held key.
+    fn note_key_state(&mut self, ev: GlobalInputEvent, now: Instant) -> bool {
+        let idx = self.pressed_keys.iter().position(|(c, _)| *c == ev.code);
+        match (idx, ev.pressed) {
+            (Some(i), true) => {
+                let last = std::mem::replace(&mut self.pressed_keys[i].1, now);
+                now.saturating_duration_since(last) < KEY_REPEAT_GAP
+            }
+            (Some(i), false) => {
+                self.pressed_keys.swap_remove(i);
+                false
+            }
+            (None, true) => {
+                self.pressed_keys.push((ev.code, now));
+                false
+            }
+            (None, false) => false,
+        }
+    }
+}
+
+/// Emits `ops` in the order the ledger recorded them. The gate is taken before the engine lock is
+/// released, so a release from Panic Stop can never overtake an earlier press.
+fn emit_ordered(
+    guard: MutexGuard<'_, EngineInner>,
+    gate: &Mutex<()>,
+    injector: &dyn InputInjector,
+    ops: impl IntoIterator<Item = ExecOp>,
+) {
+    let _gate = gate.lock().unwrap_or_else(|e| e.into_inner());
+    drop(guard);
+    for op in ops {
+        let _ = match op {
+            ExecOp::Down(code) => injector.emit_down(code),
+            ExecOp::Up(code) => injector.emit_up(code),
+            ExecOp::MoveRel { dx, dy } => injector.emit_move_rel(dx, dy),
+            ExecOp::Scroll { delta } => injector.emit_scroll(delta),
+            ExecOp::Wait { .. } | ExecOp::CountHit => Ok(()),
+        };
+    }
 }
 
 impl MacroEngine {
@@ -93,6 +144,7 @@ impl MacroEngine {
             },
             capture_target: None,
             last_focused_window: None,
+            pressed_keys: Vec::new(),
             shutdown: false,
             wake_ui,
         }));
@@ -100,16 +152,21 @@ impl MacroEngine {
         let inner_bg = Arc::clone(&inner);
         let cv_bg = Arc::clone(&cv);
         let inj_bg = Arc::clone(&injector);
+        let emit_gate = Arc::new(Mutex::new(()));
+        let gate_bg = Arc::clone(&emit_gate);
+        let focus_guard_available = focus.is_available();
 
         let worker = thread::Builder::new()
             .name("golem-scheduler".into())
-            .spawn(move || scheduler_loop(inner_bg, cv_bg, inj_bg, focus))
+            .spawn(move || scheduler_loop(inner_bg, cv_bg, inj_bg, gate_bg, focus))
             .ok();
 
         Self {
             inner,
             cv,
             injector,
+            emit_gate,
+            focus_guard_available,
             worker,
             quit_requested: Arc::new(AtomicBool::new(false)),
         }
@@ -141,6 +198,7 @@ impl MacroEngine {
                 recording: false,
                 recorded_step_count: 0,
                 last_focused_window: None,
+                focus_guard_available: self.focus_guard_available,
                 diagnostics: diag,
             };
         };
@@ -162,6 +220,7 @@ impl MacroEngine {
             recording: g.recorder.active,
             recorded_step_count: g.recorder.steps.len(),
             last_focused_window: g.last_focused_window.clone(),
+            focus_guard_available: self.focus_guard_available,
             diagnostics: diag,
         }
     }
@@ -209,32 +268,36 @@ impl MacroEngine {
     }
 
     pub fn stop_macro(&self, macro_id: &str) {
-        let (released, wake) = {
-            let Ok(mut g) = self.inner.lock() else {
-                return;
-            };
-            let removed = g.tasks.remove(macro_id);
-            let mut released = Vec::new();
-            if let Some(task) = removed {
-                for code in task.held {
-                    let still_held = g.tasks.values().any(|t| t.held.contains(&code));
-                    if !still_held && g.ledger.mark_up(code) {
-                        released.push(code);
-                    }
-                }
-                if g.tasks.is_empty() {
-                    released.extend(g.ledger.release_all());
+        let Ok(mut g) = self.inner.lock() else {
+            return;
+        };
+        let mut released = Vec::new();
+        if let Some(task) = g.tasks.remove(macro_id) {
+            for code in task.held {
+                let still_held = g.tasks.values().any(|t| t.held.contains(&code));
+                if !still_held && g.ledger.mark_up(code) {
+                    released.push(code);
                 }
             }
-            (released, g.wake_ui.clone())
-        };
-        for code in released {
-            let _ = self.injector.emit_up(code);
+            if g.tasks.is_empty() {
+                released.extend(g.ledger.release_all());
+            }
         }
+        let wake = g.wake_ui.clone();
+        self.release(g, released);
         self.cv.notify_all();
         if let Some(w) = wake {
             w();
         }
+    }
+
+    fn release(&self, guard: MutexGuard<'_, EngineInner>, codes: Vec<InputCode>) {
+        emit_ordered(
+            guard,
+            &self.emit_gate,
+            self.injector.as_ref(),
+            codes.into_iter().map(ExecOp::Up),
+        );
     }
 
     pub fn toggle_macro(&self, macro_def: &MacroDef, window_filter: &str) -> bool {
@@ -249,18 +312,12 @@ impl MacroEngine {
 
     /// Universal Panic Stop: halts all macros, stops recording, and releases every held key/button.
     pub fn panic_stop(&self) {
-        let (released, wake) = {
-            let Ok(mut g) = self.inner.lock() else {
-                return;
-            };
-            g.tasks.clear();
-            g.recorder.active = false;
-            let released = g.ledger.release_all();
-            (released, g.wake_ui.clone())
-        };
-        for code in released {
-            let _ = self.injector.emit_up(code);
-        }
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.tasks.clear();
+        g.recorder.active = false;
+        let released = g.ledger.release_all();
+        let wake = g.wake_ui.clone();
+        self.release(g, released);
         self.cv.notify_all();
         if let Some(w) = wake {
             w();
@@ -269,8 +326,15 @@ impl MacroEngine {
 
     /// Handles a global input event (from Win32 LL hooks or Linux `/dev/input/event*`).
     pub fn handle_global_input(&self, ev: GlobalInputEvent) {
+        let is_repeat = {
+            let Ok(mut g) = self.inner.lock() else {
+                return;
+            };
+            g.note_key_state(ev, Instant::now())
+        };
+
         // 1. Check one-shot key capture for UI hotkey/input binding.
-        if ev.pressed {
+        if ev.pressed && !is_repeat {
             let captured = {
                 let Ok(mut g) = self.inner.lock() else {
                     return;
@@ -299,6 +363,9 @@ impl MacroEngine {
         };
         if ev.pressed && ev.code == panic_key {
             self.panic_stop();
+            return;
+        }
+        if is_repeat {
             return;
         }
 
@@ -555,8 +622,10 @@ fn scheduler_loop(
     inner: Arc<Mutex<EngineInner>>,
     cv: Arc<Condvar>,
     injector: Arc<dyn InputInjector>,
+    emit_gate: Arc<Mutex<()>>,
     focus: Arc<dyn FocusObserver>,
 ) {
+    let focus_available = focus.is_available();
     let mut last_focus_poll = Instant::now() - Duration::from_secs(10);
     let mut cached_focus: Option<String> = None;
 
@@ -575,10 +644,12 @@ fn scheduler_loop(
         }
         if guard.shutdown {
             let released = guard.ledger.release_all();
-            drop(guard);
-            for code in released {
-                let _ = injector.emit_up(code);
-            }
+            emit_ordered(
+                guard,
+                &emit_gate,
+                injector.as_ref(),
+                released.into_iter().map(ExecOp::Up),
+            );
             return;
         }
 
@@ -586,10 +657,11 @@ fn scheduler_loop(
         #[cfg(target_os = "windows")]
         let _boost = crate::windows_os::WinTimerBoost::acquire();
 
-        let needs_focus_check = guard
-            .tasks
-            .values()
-            .any(|t| !t.window_filter.trim().is_empty());
+        let needs_focus_check = focus_available
+            && guard
+                .tasks
+                .values()
+                .any(|t| !t.window_filter.trim().is_empty());
         let now = Instant::now();
         if needs_focus_check
             && now.saturating_duration_since(last_focus_poll) >= Duration::from_millis(200)
@@ -617,7 +689,8 @@ fn scheduler_loop(
             let Some(task) = inner_ref.tasks.get_mut(&id) else {
                 continue;
             };
-            let focused_ok = matches_window_filter(&task.window_filter, cached_focus.as_deref());
+            let focused_ok = !focus_available
+                || matches_window_filter(&task.window_filter, cached_focus.as_deref());
             if !focused_ok {
                 if !task.paused_by_focus {
                     task.paused_by_focus = true;
@@ -726,26 +799,7 @@ fn scheduler_loop(
             None
         };
 
-        // Release lock before emitting OS syscalls so UI & Panic Stop never contend.
-        drop(guard);
-
-        for op in emit_queue {
-            match op {
-                ExecOp::Down(code) => {
-                    let _ = injector.emit_down(code);
-                }
-                ExecOp::Up(code) => {
-                    let _ = injector.emit_up(code);
-                }
-                ExecOp::MoveRel { dx, dy } => {
-                    let _ = injector.emit_move_rel(dx, dy);
-                }
-                ExecOp::Scroll { delta } => {
-                    let _ = injector.emit_scroll(delta);
-                }
-                ExecOp::Wait { .. } | ExecOp::CountHit => {}
-            }
-        }
+        emit_ordered(guard, &emit_gate, injector.as_ref(), emit_queue);
 
         if let Some(w) = wake_ui {
             w();
@@ -927,5 +981,154 @@ mod tests {
         assert!(!ops.contains(&RecordedOp::Up(InputCode::W)));
 
         engine.panic_stop();
+    }
+
+    fn hold_w() -> MacroDef {
+        MacroDef {
+            id: "hold-w".into(),
+            name: "Auto-Run".into(),
+            enabled: true,
+            trigger: Some(InputCode::F6),
+            trigger_mode: TriggerMode::Toggle,
+            kind: MacroKind::ToggleHold {
+                input: InputCode::W,
+            },
+        }
+    }
+
+    fn config_with(m: MacroDef) -> AppConfig {
+        let mut cfg = AppConfig::starter();
+        cfg.active_profile = 0;
+        cfg.profiles[0].window_filter.clear();
+        cfg.profiles[0].macros = vec![m];
+        cfg
+    }
+
+    /// Injector that is slow to press a key, so a release has time to overtake it.
+    #[derive(Default)]
+    struct SlowPressInjector {
+        pressing: AtomicBool,
+        log: MockInjector,
+    }
+
+    impl InputInjector for SlowPressInjector {
+        fn emit_down(&self, code: InputCode) -> std::io::Result<()> {
+            self.pressing.store(true, Ordering::Release);
+            thread::sleep(Duration::from_millis(60));
+            self.log.emit_down(code)
+        }
+        fn emit_up(&self, code: InputCode) -> std::io::Result<()> {
+            self.log.emit_up(code)
+        }
+        fn emit_move_rel(&self, dx: i32, dy: i32) -> std::io::Result<()> {
+            self.log.emit_move_rel(dx, dy)
+        }
+        fn emit_scroll(&self, delta: i32) -> std::io::Result<()> {
+            self.log.emit_scroll(delta)
+        }
+        fn diagnostics(&self) -> BackendDiagnostics {
+            self.log.diagnostics()
+        }
+    }
+
+    #[test]
+    fn stopping_during_a_press_still_releases_the_key_last() {
+        for panic in [true, false] {
+            let slow = Arc::new(SlowPressInjector::default());
+            let m = hold_w();
+            let engine = MacroEngine::new(
+                config_with(m.clone()),
+                slow.clone(),
+                Arc::new(NullFocusObserver),
+                None,
+            );
+            engine.start_macro(&m, "");
+            while !slow.pressing.load(Ordering::Acquire) {
+                thread::yield_now();
+            }
+            if panic {
+                engine.panic_stop();
+            } else {
+                engine.stop_macro(&m.id);
+            }
+            thread::sleep(Duration::from_millis(100));
+            assert_eq!(
+                slow.log.snapshot(),
+                vec![RecordedOp::Down(InputCode::W), RecordedOp::Up(InputCode::W)]
+            );
+        }
+    }
+
+    #[test]
+    fn held_hotkey_auto_repeat_toggles_only_once() {
+        let engine = MacroEngine::new(
+            config_with(hold_w()),
+            Arc::new(MockInjector::default()),
+            Arc::new(NullFocusObserver),
+            None,
+        );
+        let key = |pressed| {
+            engine.handle_global_input(GlobalInputEvent {
+                code: InputCode::F6,
+                pressed,
+            });
+        };
+        for _ in 0..6 {
+            key(true);
+            assert!(engine.is_running("hold-w"));
+        }
+        key(false);
+        key(true);
+        assert!(!engine.is_running("hold-w"));
+    }
+
+    #[test]
+    fn recording_ignores_auto_repeat() {
+        let engine = MacroEngine::new(
+            config_with(hold_w()),
+            Arc::new(MockInjector::default()),
+            Arc::new(NullFocusObserver),
+            None,
+        );
+        engine.start_recording();
+        for pressed in [true, true, true, false] {
+            engine.handle_global_input(GlobalInputEvent {
+                code: InputCode::E,
+                pressed,
+            });
+        }
+        assert_eq!(
+            engine.stop_recording(),
+            vec![Step::Tap {
+                input: InputCode::E,
+                hold_ms: 25
+            }]
+        );
+    }
+
+    struct FixedFocus(Option<&'static str>);
+
+    impl FocusObserver for FixedFocus {
+        fn focused_window(&self) -> Option<String> {
+            self.0.map(Into::into)
+        }
+    }
+
+    #[test]
+    fn window_filter_only_applies_when_focus_is_known() {
+        let cases: [(Arc<dyn FocusObserver>, bool); 4] = [
+            (Arc::new(NullFocusObserver), true),
+            (Arc::new(FixedFocus(Some("Minecraft 1.21"))), true),
+            (Arc::new(FixedFocus(Some("Firefox"))), false),
+            (Arc::new(FixedFocus(None)), false),
+        ];
+        for (focus, should_run) in cases {
+            let mock = Arc::new(MockInjector::default());
+            let m = hold_w();
+            let engine = MacroEngine::new(config_with(m.clone()), mock.clone(), focus, None);
+            engine.start_macro(&m, "Minecraft");
+            thread::sleep(Duration::from_millis(60));
+            assert_eq!(!mock.snapshot().is_empty(), should_run);
+        }
     }
 }

@@ -3,6 +3,9 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 BIN_SRC="$ROOT_DIR/target/release/golem"
+if [ -x "$ROOT_DIR/golem" ]; then
+    BIN_SRC="$ROOT_DIR/golem"
+fi
 BIN_DIR="${XDG_BIN_HOME:-$HOME/.local/bin}"
 DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}"
 APP_DIR="$DATA_DIR/applications"
@@ -40,6 +43,7 @@ echo "Installed $BIN_DIR/golem, $APP_DIR/golem.desktop, $ICON_DIR/golem.svg"
 
 if [ "$SETUP_UINPUT" -eq 1 ]; then
     echo "Configuring /dev/uinput udev rule and input group..."
+    echo "Note: members of the input group, and every app they run, can read all keyboard input."
     sudo install -Dm644 "$ROOT_DIR/packaging/linux/99-golem-uinput.rules" /etc/udev/rules.d/99-golem-uinput.rules
     sudo usermod -aG input "$USER"
     sudo udevadm control --reload-rules

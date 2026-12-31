@@ -5,7 +5,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20%7C%20Linux%20Wayland-262626?style=flat-square&labelColor=0a0a0a" alt="Platform: Windows 10/11 | Linux Wayland">
   <img src="https://img.shields.io/badge/built%20with-Rust%20%C2%B7%20Win32%20%C2%B7%20Wayland-262626?style=flat-square&labelColor=0a0a0a" alt="Built with Rust · Win32 · Wayland">
-  <img src="https://img.shields.io/badge/status-v0.2.0-e8262d?style=flat-square&labelColor=0a0a0a" alt="Status: v0.2.0">
+  <img src="https://img.shields.io/badge/status-v0.3.0-e8262d?style=flat-square&labelColor=0a0a0a" alt="Status: v0.3.0">
   <img src="https://img.shields.io/badge/size-1.3%20MiB%20Win%20%C2%B7%201.2%20MiB%20Linux-262626?style=flat-square&labelColor=0a0a0a" alt="Binary size">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-262626?style=flat-square&labelColor=0a0a0a" alt="License: MIT"></a>
 </p>
@@ -56,6 +56,11 @@ Measured on GitHub Actions (`windows-latest`) and live on **CachyOS + Niri** (`W
 | **Cold start → ready** | 1,500–4,000 ms | **5.5 ms** | **8.6 ms** | ≤ 40 ms |
 | **Idle CPU / after close** | 1–3% / background daemons | **0% / 0 processes** | **0% / 0 processes** | 0% / 0 |
 
+## Privacy
+
+- Golem watches keyboard and mouse input for your hotkeys while it is open. It has no network code and keeps nothing except your macros.
+- **Record** saves every key you press as plain text in `profiles.toml`. Don't type passwords while recording.
+
 ## Shortcuts
 
 | Key | Action |
@@ -91,7 +96,7 @@ Requires Rust 1.88+ (edition 2024).
 
 ### Windows
 
-Download `golem-0.2.0-windows-x64-setup.exe` from Releases (per-user install into `%LOCALAPPDATA%\Programs\Golem Macro` with no admin prompt, Start menu entry, clean uninstaller that preserves `%APPDATA%\golem`), or grab the standalone portable `golem.exe`.
+Download `golem-0.3.0-windows-x64-setup.exe` from Releases (per-user install into `%LOCALAPPDATA%\Programs\Golem Macro` with no admin prompt, Start menu entry, clean uninstaller that preserves `%APPDATA%\golem`), or grab the standalone portable `golem.exe`.
 
 To build from source:
 
@@ -101,6 +106,19 @@ cargo test --workspace
 ```
 
 ### Linux (Wayland / CachyOS + Niri)
+
+Download `golem-0.3.0-linux-x64.tar.gz` from Releases (needs glibc 2.36 or newer, such as Debian 12 or Ubuntu 24.04), unpack it, and run:
+
+```bash
+./packaging/linux/install.sh            # ~/.local/bin/golem, menu entry, icon
+./packaging/linux/install.sh --uinput   # once, so Golem can send keys and read hotkeys
+```
+
+> **Before using `--uinput`:** it adds you to the `input` group. Every app you run, not only Golem, can then read all keyboard and mouse input, including passwords. To undo it, run `sudo gpasswd -d $USER input` and `sudo rm /etc/udev/rules.d/99-golem-uinput.rules`, then log out.
+
+The Window Focus Guard needs Niri. On other desktops, macros run no matter which window is focused, and the Focus Guard card says so.
+
+To build from source:
 
 ```bash
 cargo build --release -p golem-app   # → target/release/golem
@@ -138,3 +156,4 @@ window-rule {
 
 MIT — Ignatius Karel. See [LICENSE](LICENSE).
 The bundled **Archivo** UI typeface is licensed under the [SIL Open Font License 1.1](assets/fonts/OFL.txt).
+For all bundled software, see [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt). After changing dependencies, run `packaging/licenses/generate.sh` (needs [cargo-about](https://github.com/EmbarkStudios/cargo-about)).

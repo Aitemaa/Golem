@@ -137,6 +137,10 @@ impl WaylandApp {
 }
 
 pub fn run(theme: ThemeMode) -> Result<(), String> {
+    if golem_engine::linux::instance_running() {
+        return Err("Golem Macro is already running".into());
+    }
+
     let config_path = default_config_path();
     let config = config_path
         .as_deref()

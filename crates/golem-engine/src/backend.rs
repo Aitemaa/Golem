@@ -30,6 +30,11 @@ pub trait FocusObserver: Send + Sync {
     /// Returns a string describing the currently focused window (e.g., `"Minecraft* 1.21"`),
     /// or `None` if unavailable.
     fn focused_window(&self) -> Option<String>;
+
+    /// Whether this desktop can report the focused window at all.
+    fn is_available(&self) -> bool {
+        true
+    }
 }
 
 /// Fallback injector used when OS virtual-input permissions aren't configured yet.
@@ -78,6 +83,10 @@ pub struct NullFocusObserver;
 impl FocusObserver for NullFocusObserver {
     fn focused_window(&self) -> Option<String> {
         None
+    }
+
+    fn is_available(&self) -> bool {
+        false
     }
 }
 
